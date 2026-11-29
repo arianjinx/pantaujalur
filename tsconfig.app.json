@@ -4,7 +4,6 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "jsx": "react-jsx",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vite/client", "bun"],
     "strict": true,
@@ -16,6 +15,9 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "paths": { "#/*": ["./src/*"] }
+    "paths": {
+      "#/*": ["./src/*"]
+    },
+    "exactOptionalPropertyTypes": true
   }
 }

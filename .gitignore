@@ -9,7 +9,6 @@ node_modules/
 dist/
 .wrangler/
 .alchemy/
-.tanstack/
 *.tsbuildinfo
 .playwright-cli/
 screenshot*.png

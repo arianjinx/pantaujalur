@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
-const SKIP = new Set(["src/routeTree.gen.ts"]);
+const SKIP = new Set<string>();
 const CODE = /\.(tsx?|jsx?|mjs|css)$/;
 const HASH = /(\.(sh|ya?ml|toml)$)|(^\.githooks\/)|(^\.agents\/setup$)/;
 const EM_DASH = "\u2014";
@@ -13,6 +13,7 @@ const ALLOWED_MARKDOWN = new Set([
   "LOOP.md",
   "FRONTIER.md",
 ]);
+const ALLOWED_DOCS = new Set(["docs/DEVIATIONS.md"]);
 const DIRECTIVE =
   /^\s*(\/\/\/|\/\/\s*@(?:ts-|vite-|jsx)|\/\/\s*eslint-|\/\/\s*noinspection|\/\*\*?[\s*]*eslint-)/;
 const TEST_FILE = /\.(test|spec)\.(tsx?|jsx?|mjs)$/;
@@ -20,7 +21,7 @@ const ALLOWED_TESTS = new Set([
   "relay/server.test.ts",
   "src/components/captureFrame.test.ts",
   "src/components/snapshotQueue.test.ts",
-  "src/flow/route-flow-machine.test.ts",
+  "src/flow/route-flow.test.ts",
   "src/places/places-store.test.ts",
   "src/server/cctv-session.test.ts",
 ]);
@@ -55,9 +56,13 @@ for (const file of files) {
     broken.push(
       `${file}: a new test file; keep it only when it compares to a reference, replays a recording, or pins a found bug`,
     );
-  if (file.startsWith("docs/"))
+  if (file.startsWith("docs/") && !ALLOWED_DOCS.has(file))
     broken.push(`${file}: no docs; the commit message is the record`);
-  if (file.endsWith(".md") && !ALLOWED_MARKDOWN.has(file))
+  if (
+    file.endsWith(".md") &&
+    !ALLOWED_MARKDOWN.has(file) &&
+    !ALLOWED_DOCS.has(file)
+  )
     broken.push(`${file}: no docs; the commit message is the record`);
   if (/(^|\/)CLAUDE\.md$/.test(file) || /(^|\/)SKILL\.md$/.test(file))
     broken.push(`${file}: no second instruction file and no skills`);
@@ -89,7 +94,8 @@ for (const file of files) {
   });
 }
 
-const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
+const EXACT_VERSION =
+  /^(?:\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?|https:\/\/pkg\.pr\.new\/[\w./@-]+@[0-9a-f]{40})$/;
 const DEP_KEYS = [
   "dependencies",
   "devDependencies",

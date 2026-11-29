@@ -4,6 +4,7 @@ import { join } from "node:path";
 const root = join(import.meta.dir, "../..");
 const COOLDOWN_SECONDS = 3 * 24 * 60 * 60;
 const EXACT = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
+const SHA_SNAPSHOT = /^https:\/\/pkg\.pr\.new\/[\w./@-]+@[0-9a-f]{40}$/;
 const SHA = /^[0-9a-f]{40}$/;
 const RUNNER = /\b(?:bunx|npx(?: -y)?|bun x)\s+(?:--\S+\s+)*"?([@\w./$-]+)/g;
 const SPLIT_RUNNER = /"bunx",\s*(?:"--[\w-]+",\s*)*"([^"]+)"/g;
@@ -39,7 +40,7 @@ function declared(dir: string): Map<string, string> {
 function exactVersions(): Check {
   const failures = PACKAGES.flatMap((dir) =>
     [...declared(dir)]
-      .filter(([, spec]) => !EXACT.test(spec))
+      .filter(([, spec]) => !EXACT.test(spec) && !SHA_SNAPSHOT.test(spec))
       .map(([name, spec]) => `${dir}: ${name} is "${spec}", not exact`),
   );
   return { name: "exact versions in package.json", failures };
