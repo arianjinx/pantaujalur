@@ -1,8 +1,15 @@
+import { Clock, Effect, Exit, Scope, Stream } from "effect";
+import * as Queue from "effect/Queue";
+
 import type { Camera } from "#/domain/types";
 
 import type { StoredFrame } from "./frameStore";
 
-export type Frame = { url: string; capturedAt: Date; endedAt?: Date };
+export type Frame = {
+  url: string;
+  capturedAt: Date;
+  endedAt?: Date | undefined;
+};
 
 export type Snapshot =
   | { kind: "pending"; previous?: Frame }
@@ -10,12 +17,16 @@ export type Snapshot =
   | { kind: "captured"; frame: Frame }
   | { kind: "offline"; previous?: Frame; at: Date };
 
+export type Snapshots = ReadonlyMap<string, Snapshot>;
+
 export type CaptureFn = (
   camera: Camera,
   signal: AbortSignal,
 ) => Promise<StoredFrame>;
 
-export type SnapshotQueue = ReturnType<typeof createSnapshotQueue>;
+export type CaptureEffect = (
+  camera: Camera,
+) => Effect.Effect<StoredFrame, unknown>;
 
 export class CameraOffline extends Error {}
 
@@ -25,8 +36,14 @@ export const STALE_AFTER_MS = 15 * 60_000;
 
 export const RECHECK_AFTER_MS = 5 * 60_000;
 
+export const FRAME_EXPIRES_AFTER_MS = 60 * 60_000;
+
 export function isStale(at: Date, now: number) {
   return now - at.getTime() > STALE_AFTER_MS;
+}
+
+export function isExpired(capturedAt: Date, now: number) {
+  return now - capturedAt.getTime() > FRAME_EXPIRES_AFTER_MS;
 }
 
 function frameIsDue(frame: Pick<Frame, "capturedAt" | "endedAt">, now: number) {
@@ -38,51 +55,88 @@ function failureIsDue(at: Date, now: number) {
   return now - at.getTime() > RECHECK_AFTER_MS;
 }
 
-export function createSnapshotQueue({
+type Urls = Pick<typeof URL, "createObjectURL" | "revokeObjectURL">;
+
+export type SnapshotQueueOptions = {
+  cameras: readonly Camera[];
+  cached?: ReadonlyMap<string, StoredFrame>;
+  failures?: ReadonlyMap<string, Date>;
+  capture: CaptureEffect;
+  persist?: (cameraId: string, frame: StoredFrame) => void;
+  persistFailure?: (cameraId: string, at: Date | null) => void;
+  now?: () => number;
+  urls?: Urls;
+};
+
+export interface SnapshotQueue {
+  readonly snapshots: () => Snapshots;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly changes: Stream.Stream<Snapshots>;
+  readonly prioritize: (order: readonly string[]) => Effect.Effect<void>;
+  readonly refresh: (id: string) => Effect.Effect<void>;
+  readonly refreshAll: Effect.Effect<void>;
+  readonly refreshStale: Effect.Effect<void>;
+}
+
+export const makeSnapshotQueue = Effect.fnUntraced(function* ({
   cameras,
   cached = new Map(),
   failures = new Map(),
   capture,
   persist = () => {},
   persistFailure = () => {},
-  now = Date.now,
+  now: nowOption,
   urls = URL,
-}: {
-  cameras: Camera[];
-  cached?: ReadonlyMap<string, StoredFrame>;
-
-  failures?: ReadonlyMap<string, Date>;
-  capture: CaptureFn;
-  persist?: (cameraId: string, frame: StoredFrame) => void;
-  persistFailure?: (cameraId: string, at: Date | null) => void;
-  now?: () => number;
-  urls?: Pick<typeof URL, "createObjectURL" | "revokeObjectURL">;
-}) {
+}: SnapshotQueueOptions) {
+  const scope = yield* Effect.scope;
+  const clock = yield* Clock.Clock;
+  const now = nowOption ?? (() => clock.currentTimeMillisUnsafe());
   const byId = new Map(cameras.map((camera) => [camera.id, camera]));
   const toFrame = ({ blob, capturedAt, endedAt }: StoredFrame): Frame => ({
     url: urls.createObjectURL(blob),
     capturedAt,
-    endedAt,
+    ...(endedAt ? { endedAt } : {}),
   });
   const revoke = (frame: Frame) => urls.revokeObjectURL(frame.url);
-  let snapshots: ReadonlyMap<string, Snapshot> = new Map(
+  const withPrevious = (frame: Frame | undefined) =>
+    frame ? { previous: frame } : {};
+
+  let snapshots: Snapshots = new Map(
     cameras.map((camera): [string, Snapshot] => {
       const stored = cached.get(camera.id);
-      const frame = stored ? toFrame(stored) : undefined;
+      const frame =
+        stored && !isExpired(stored.capturedAt, now())
+          ? toFrame(stored)
+          : undefined;
       if (frame && !frameIsDue(frame, now()))
         return [camera.id, { kind: "captured", frame }];
       const failedAt = failures.get(camera.id);
       if (failedAt && !failureIsDue(failedAt, now()))
-        return [camera.id, { kind: "offline", previous: frame, at: failedAt }];
-      return [camera.id, { kind: "pending", previous: frame }];
+        return [
+          camera.id,
+          { kind: "offline", ...withPrevious(frame), at: failedAt },
+        ];
+      return [camera.id, { kind: "pending", ...withPrevious(frame) }];
     }),
   );
   let rank = new Map(cameras.map((camera, index) => [camera.id, index]));
-
   let urgent: string[] = [];
-  const inFlight = new Map<string, AbortController>();
+  const inFlight = new Set<string>();
   const listeners = new Set<() => void>();
-  let disposed = false;
+  let closed = false;
+
+  yield* Scope.addFinalizer(
+    scope,
+    Effect.sync(() => {
+      closed = true;
+      inFlight.clear();
+      for (const id of snapshots.keys()) {
+        const frame = frameOf(id);
+        if (frame) revoke(frame);
+      }
+      listeners.clear();
+    }),
+  );
 
   function frameOf(id: string): Frame | undefined {
     const snapshot = snapshots.get(id);
@@ -98,7 +152,21 @@ export function createSnapshotQueue({
     const kind = snapshots.get(id)?.kind;
     if (kind === undefined || kind === "pending" || kind === "capturing")
       return;
-    update(id, { kind: "pending", previous: frameOf(id) });
+    update(id, { kind: "pending", ...withPrevious(frameOf(id)) });
+  }
+
+  function expire(id: string) {
+    const snapshot = snapshots.get(id);
+    if (
+      snapshot === undefined ||
+      snapshot.kind === "captured" ||
+      !snapshot.previous ||
+      !isExpired(snapshot.previous.capturedAt, now())
+    )
+      return;
+    revoke(snapshot.previous);
+    const { previous: _expired, ...rest } = snapshot;
+    update(id, rest);
   }
 
   function next(): string | undefined {
@@ -115,90 +183,137 @@ export function createSnapshotQueue({
     return best;
   }
 
-  function pump() {
-    while (!disposed && inFlight.size < MAX_CONCURRENT_CAPTURES) {
-      const id = next();
-      if (id === undefined) return;
-      start(id);
-    }
-  }
-
-  function start(id: string) {
-    const camera = byId.get(id);
-    if (!camera) return;
-    const controller = new AbortController();
-    inFlight.set(id, controller);
-    update(id, { kind: "capturing", previous: frameOf(id) });
-    const finish = (stored: StoredFrame | null, error?: unknown) => {
+  const finish = (id: string, exit: Exit.Exit<StoredFrame, unknown>) =>
+    Effect.suspend(() => {
       inFlight.delete(id);
-      if (disposed) return;
+      if (closed) return Effect.void;
       const previous = frameOf(id);
-      if (stored) {
-        persist(id, stored);
+      if (Exit.isSuccess(exit)) {
+        persist(id, exit.value);
         persistFailure(id, null);
         if (previous) revoke(previous);
-        update(id, { kind: "captured", frame: toFrame(stored) });
+        update(id, { kind: "captured", frame: toFrame(exit.value) });
       } else {
         const at = new Date(now());
-        if (error instanceof CameraOffline) persistFailure(id, at);
-        update(id, { kind: "offline", previous, at });
+        const offline = exit.cause.reasons.some(
+          (reason) =>
+            reason._tag === "Fail" && reason.error instanceof CameraOffline,
+        );
+        if (offline) persistFailure(id, at);
+        update(id, { kind: "offline", ...withPrevious(previous), at });
       }
-      pump();
-    };
-    capture(camera, controller.signal).then(finish, (error: unknown) =>
-      finish(null, error),
-    );
-  }
+      return pump;
+    });
 
-  pump();
+  const start = (id: string) =>
+    Effect.suspend(() => {
+      const camera = byId.get(id);
+      if (!camera) return Effect.void;
+      inFlight.add(id);
+      update(id, { kind: "capturing", ...withPrevious(frameOf(id)) });
+      return Effect.forkIn(
+        capture(camera).pipe(
+          Effect.exit,
+          Effect.flatMap((exit) => finish(id, exit)),
+        ),
+        scope,
+        { startImmediately: true },
+      );
+    });
 
-  return {
-    getSnapshots: () => snapshots,
-    subscribe(listener: () => void) {
+  const pump: Effect.Effect<void> = Effect.suspend(() => {
+    if (closed || inFlight.size >= MAX_CONCURRENT_CAPTURES) return Effect.void;
+    const id = next();
+    if (id === undefined) return Effect.void;
+    return Effect.andThen(start(id), pump);
+  });
+
+  yield* pump;
+
+  const changes = Stream.callback<Snapshots>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const push = () => Queue.offerUnsafe(queue, snapshots);
+        listeners.add(push);
+        push();
+        return push;
+      }),
+      (push) => Effect.sync(() => listeners.delete(push)),
+    ),
+  );
+
+  const queue: SnapshotQueue = {
+    snapshots: () => snapshots,
+    subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-
-    prioritize(order: string[]) {
-      rank = new Map(order.map((id, index) => [id, index]));
-      for (const id of byId.keys()) if (!rank.has(id)) rank.set(id, rank.size);
-    },
-    refresh(id: string) {
-      if (disposed) return;
-      enqueue(id);
-      if (snapshots.get(id)?.kind === "pending")
-        urgent = [id, ...urgent.filter((u) => u !== id)];
-      pump();
-    },
-    refreshAll() {
-      if (disposed) return;
+    changes,
+    prioritize: (order) =>
+      Effect.sync(() => {
+        rank = new Map(order.map((id, index) => [id, index]));
+        for (const id of byId.keys())
+          if (!rank.has(id)) rank.set(id, rank.size);
+      }),
+    refresh: (id) =>
+      Effect.suspend(() => {
+        if (closed) return Effect.void;
+        enqueue(id);
+        if (snapshots.get(id)?.kind === "pending")
+          urgent = [id, ...urgent.filter((u) => u !== id)];
+        return pump;
+      }),
+    refreshAll: Effect.suspend(() => {
+      if (closed) return Effect.void;
       for (const id of byId.keys()) enqueue(id);
-      pump();
-    },
-    refreshStale() {
-      if (disposed) return;
+      return pump;
+    }),
+    refreshStale: Effect.suspend(() => {
+      if (closed) return Effect.void;
       for (const [id, snapshot] of snapshots)
         if (
           (snapshot.kind === "captured" && frameIsDue(snapshot.frame, now())) ||
           (snapshot.kind === "offline" && failureIsDue(snapshot.at, now()))
         )
           enqueue(id);
-      pump();
-    },
-    dispose() {
-      disposed = true;
-      for (const controller of inFlight.values()) controller.abort();
-      inFlight.clear();
-      for (const id of snapshots.keys()) {
-        const frame = frameOf(id);
-        if (frame) revoke(frame);
-      }
+      for (const id of byId.keys()) expire(id);
+      return pump;
+    }),
+  };
+  return queue;
+});
+
+export function createSnapshotQueue({
+  capture,
+  ...options
+}: Omit<SnapshotQueueOptions, "capture"> & { capture: CaptureFn }) {
+  const scope = Effect.runSync(Scope.make());
+  const queue = Effect.runSync(
+    makeSnapshotQueue({
+      ...options,
+      capture: (camera) =>
+        Effect.tryPromise({
+          try: (signal) => capture(camera, signal),
+          catch: (error) => error,
+        }),
+    }).pipe(Scope.provide(scope)),
+  );
+  return {
+    getSnapshots: queue.snapshots,
+    subscribe: queue.subscribe,
+    prioritize: (order: readonly string[]) =>
+      Effect.runSync(queue.prioritize(order)),
+    refresh: (id: string) => Effect.runSync(queue.refresh(id)),
+    refreshAll: () => Effect.runSync(queue.refreshAll),
+    refreshStale: () => Effect.runSync(queue.refreshStale),
+    dispose: () => {
+      Effect.runFork(Scope.close(scope, Exit.void));
     },
   };
 }
 
 export function capturePriority(
-  ids: string[],
+  ids: readonly string[],
   pageSize: number,
   activePage: number,
 ): string[] {

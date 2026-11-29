@@ -1,13 +1,15 @@
+import { Clock, Effect } from "effect";
+
 import type { Camera } from "#/domain/types";
 
+import { streamUrl } from "../api/contract";
 import type { StoredFrame } from "./frameStore";
 import { CameraOffline } from "./snapshotQueue";
-import { streamUrl } from "./useHlsStream";
 
-const TIMEOUT_MS = 60_000;
+export const TIMEOUT_MS = 60_000;
 
-const RETRY_DELAYS_MS = [2_000, 5_000];
-const PLAYLIST_TIMEOUT_MS = 15_000;
+export const RETRY_DELAYS_MS = [2_000, 5_000] as const;
+export const PLAYLIST_TIMEOUT_MS = 15_000;
 const MAX_WIDTH = 640;
 const JPEG_QUALITY = 0.75;
 
@@ -21,6 +23,8 @@ const ONE_TRY = {
     errorRetry: null,
   },
 };
+
+export class CaptureTimedOut extends Error {}
 
 export function newestSegmentPlaylist(playlist: string, base: string) {
   let newest: { duration: number; uri: string } | null = null;
@@ -48,73 +52,85 @@ export function newestSegmentPlaylist(playlist: string, base: string) {
   return { playlist: single, ended: playlist.includes("#EXT-X-ENDLIST") };
 }
 
-export async function captureFrame(
-  camera: Camera,
-  signal: AbortSignal,
-): Promise<StoredFrame> {
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]);
-  for (const delayMs of RETRY_DELAYS_MS) {
-    try {
-      return await captureOnce(camera, deadline, signal);
-    } catch (error) {
-      deadline.throwIfAborted();
-      console.info(`Capture of ${camera.streamId} failed, retrying:`, error);
+export const withRetries = <A, E, R>(
+  once: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | CaptureTimedOut, R> =>
+  Effect.gen(function* () {
+    for (const delayMs of RETRY_DELAYS_MS) {
+      const result = yield* Effect.result(once);
+      if (result._tag === "Success") return result.success;
+      yield* Effect.logDebug("Capture failed, retrying", result.failure);
+      yield* Effect.sleep(delayMs);
     }
-    await sleep(delayMs, deadline);
-  }
-  return captureOnce(camera, deadline, signal);
-}
-
-function sleep(ms: number, signal: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(signal.reason);
-      },
-      { once: true },
-    );
-  });
-}
-
-async function captureOnce(
-  camera: Camera,
-  deadline: AbortSignal,
-  signal: AbortSignal,
-): Promise<StoredFrame> {
-  const src = new URL(streamUrl(camera), location.href).href;
-  const response = await fetch(src, {
-    signal: AbortSignal.any([
-      deadline,
-      AbortSignal.timeout(PLAYLIST_TIMEOUT_MS),
-    ]),
-  });
-  if (response.status === 404) throw new CameraOffline("HTTP 404");
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const { playlist: single, ended } = newestSegmentPlaylist(
-    await response.text(),
-    src,
+    return yield* once;
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: TIMEOUT_MS,
+      orElse: () =>
+        Effect.fail(new CaptureTimedOut("The capture took over 60 s")),
+    }),
   );
-  const capturedAt = new Date();
-  const endedAt = ended ? (lastModified(response) ?? capturedAt) : undefined;
-  const playlist = new Blob([single], {
-    type: "application/vnd.apple.mpegurl",
-  });
-  const { default: Hls } = await import("hls.js");
-  deadline.throwIfAborted();
 
+type Playlist = {
+  src: string;
+  single: string;
+  capturedAt: Date;
+  endedAt?: Date;
+};
+
+const fetchPlaylist = (camera: Camera) =>
+  Effect.gen(function* () {
+    const src = new URL(streamUrl(camera.streamId), location.href).href;
+    const response = yield* Effect.tryPromise({
+      try: (signal) => fetch(src, { signal }),
+      catch: (error) => error,
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: PLAYLIST_TIMEOUT_MS,
+        orElse: () => Effect.fail(new Error("The playlist took over 15 s")),
+      }),
+    );
+    if (response.status === 404)
+      return yield* Effect.fail(new CameraOffline("HTTP 404"));
+    if (!response.ok)
+      return yield* Effect.fail(new Error(`HTTP ${response.status}`));
+    const text = yield* Effect.tryPromise({
+      try: () => response.text(),
+      catch: (error) => error,
+    });
+    const { playlist: single, ended } = yield* Effect.try({
+      try: () => newestSegmentPlaylist(text, src),
+      catch: (error) => error,
+    });
+    const capturedAt = new Date(yield* Clock.currentTimeMillis);
+    const endedAt = ended ? (lastModified(response) ?? capturedAt) : undefined;
+    const playlist: Playlist = {
+      src,
+      single,
+      capturedAt,
+      ...(endedAt ? { endedAt } : {}),
+    };
+    return playlist;
+  });
+
+async function decodeFirstFrame(
+  { src, single }: Playlist,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const { default: Hls } = await import("hls.js");
+  signal.throwIfAborted();
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
-  const playlistUrl = URL.createObjectURL(playlist);
+  const playlistUrl = URL.createObjectURL(
+    new Blob([single], { type: "application/vnd.apple.mpegurl" }),
+  );
   let hls: InstanceType<typeof Hls> | null = null;
   let onAbort = () => {};
 
   const firstFrame = new Promise<void>((resolve, reject) => {
-    onAbort = () => reject(deadline.reason);
-    deadline.addEventListener("abort", onAbort);
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort);
     video.addEventListener("loadeddata", () => resolve(), { once: true });
     video.addEventListener(
       "error",
@@ -160,15 +176,35 @@ async function captureOnce(
     );
     if (!blob) throw new Error("The frame could not be encoded");
     signal.throwIfAborted();
-    return { blob, capturedAt, endedAt };
+    return blob;
   } finally {
-    deadline.removeEventListener("abort", onAbort);
+    signal.removeEventListener("abort", onAbort);
     (hls as InstanceType<typeof Hls> | null)?.destroy();
     URL.revokeObjectURL(playlistUrl);
     video.removeAttribute("src");
     video.load();
   }
 }
+
+const captureOnce = (camera: Camera) =>
+  Effect.gen(function* () {
+    const playlist = yield* fetchPlaylist(camera);
+    const blob = yield* Effect.tryPromise({
+      try: (signal) => decodeFirstFrame(playlist, signal),
+      catch: (error) => error,
+    });
+    const frame: StoredFrame = {
+      blob,
+      capturedAt: playlist.capturedAt,
+      ...(playlist.endedAt ? { endedAt: playlist.endedAt } : {}),
+    };
+    return frame;
+  });
+
+export const captureFrame = (camera: Camera) =>
+  withRetries(captureOnce(camera)).pipe(
+    Effect.annotateLogs("streamId", camera.streamId),
+  );
 
 function lastModified(response: Response): Date | undefined {
   const header = response.headers.get("Last-Modified");

@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
+import { Clock, Effect } from "effect";
+import { TestClock } from "effect/testing";
+
 import type { Camera } from "#/domain/types";
 
 import type { StoredFrame } from "./frameStore";
@@ -7,6 +10,8 @@ import {
   CameraOffline,
   capturePriority,
   createSnapshotQueue,
+  FRAME_EXPIRES_AFTER_MS,
+  makeSnapshotQueue,
   RECHECK_AFTER_MS,
   STALE_AFTER_MS,
 } from "./snapshotQueue";
@@ -442,5 +447,117 @@ describe("capturePriority", () => {
       "cam-2",
       "cam-3",
     ]);
+  });
+});
+
+describe("makeSnapshotQueue on the Effect clock", () => {
+  const urls = {
+    createObjectURL: (blob: Blob) => `blob:${blob.size}`,
+    revokeObjectURL: () => {},
+  };
+  const timed = <A, E>(
+    program: Effect.Effect<A, E, import("effect").Scope.Scope>,
+  ) =>
+    Effect.runPromise(
+      program.pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+
+  test("the frame expiry is one hour", () => {
+    expect(FRAME_EXPIRES_AFTER_MS).toBe(60 * MINUTE);
+  });
+
+  test("a live frame is captured again once it is over 15 minutes old", () =>
+    timed(
+      Effect.gen(function* () {
+        const started: number[] = [];
+        const queue = yield* makeSnapshotQueue({
+          cameras: cameras(1),
+          urls,
+          capture: () =>
+            Effect.gen(function* () {
+              const at = yield* Clock.currentTimeMillis;
+              started.push(at);
+              return { blob: new Blob(["x"]), capturedAt: new Date(at) };
+            }),
+        });
+        expect(started).toEqual([0]);
+        yield* TestClock.adjust(STALE_AFTER_MS);
+        yield* queue.refreshStale;
+        expect(started).toEqual([0]);
+        yield* TestClock.adjust(1);
+        yield* queue.refreshStale;
+        expect(started).toEqual([0, STALE_AFTER_MS + 1]);
+      }),
+    ));
+
+  test("a saved frame older than an hour is not shown, and the camera is captured", () =>
+    timed(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(10 * FRAME_EXPIRES_AFTER_MS);
+        const now = yield* Clock.currentTimeMillis;
+        const queue = yield* makeSnapshotQueue({
+          cameras: cameras(2),
+          urls,
+          cached: new Map([
+            ["cam-1", frameAt(now - FRAME_EXPIRES_AFTER_MS - 1)],
+            ["cam-2", frameAt(now - FRAME_EXPIRES_AFTER_MS + 1)],
+          ]),
+          capture: () => Effect.never,
+        });
+        const snapshots = queue.snapshots();
+        expect(snapshots.get("cam-1")).toEqual({ kind: "capturing" });
+        expect(snapshots.get("cam-2")?.kind).toBe("capturing");
+        const kept = snapshots.get("cam-2");
+        expect(kept?.kind !== "captured" && kept?.previous).toBeTruthy();
+      }),
+    ));
+
+  test("a camera that stays offline drops its last frame once it is an hour old", () =>
+    timed(
+      Effect.gen(function* () {
+        let online = true;
+        const queue = yield* makeSnapshotQueue({
+          cameras: cameras(1),
+          urls,
+          capture: () =>
+            Effect.gen(function* () {
+              if (!online)
+                return yield* Effect.fail(new CameraOffline("HTTP 404"));
+              const at = yield* Clock.currentTimeMillis;
+              return { blob: new Blob(["x"]), capturedAt: new Date(at) };
+            }),
+        });
+        online = false;
+        yield* queue.refresh("cam-1");
+        const offline = queue.snapshots().get("cam-1");
+        expect(offline?.kind).toBe("offline");
+        expect(offline?.kind === "offline" && offline.previous).toBeTruthy();
+        yield* TestClock.adjust(FRAME_EXPIRES_AFTER_MS);
+        yield* queue.refreshStale;
+        const waiting = queue.snapshots().get("cam-1");
+        expect(waiting?.kind !== "captured" && waiting?.previous).toBeTruthy();
+        yield* TestClock.adjust(1);
+        yield* queue.refreshStale;
+        const expired = queue.snapshots().get("cam-1");
+        expect(expired?.kind).toBe("offline");
+        expect(expired?.kind === "offline" && expired.previous).toBeUndefined();
+      }),
+    ));
+
+  test("closing the scope interrupts the captures in flight", async () => {
+    let interrupted = 0;
+    await timed(
+      Effect.gen(function* () {
+        yield* makeSnapshotQueue({
+          cameras: cameras(5),
+          urls,
+          capture: () =>
+            Effect.never.pipe(
+              Effect.onInterrupt(() => Effect.sync(() => interrupted++)),
+            ),
+        });
+      }),
+    );
+    expect(interrupted).toBe(3);
   });
 });
