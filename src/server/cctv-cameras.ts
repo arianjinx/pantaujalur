@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { Schema, SchemaTransformation } from "effect";
 
 import type { Camera } from "#/domain/types";
 
@@ -12,35 +12,38 @@ import {
 const ALL_DISTRICTS = "99";
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
-const coordinate = z
-  .string()
-  .regex(/^-?\d+(\.\d+)?$/)
-  .transform(Number);
+const coordinate = Schema.String.check(
+  Schema.isPattern(/^-?\d+(\.\d+)?$/),
+).pipe(Schema.decodeTo(Schema.Number, SchemaTransformation.numberFromString));
 
-const CameraRow = z
-  .object({
-    id: z.string().min(1),
-    name: z.string(),
-    stream_id: z.string().regex(/^\d+$/),
-    address: z.string().nullish(),
-    latitude: coordinate,
-    longitude: coordinate,
-    nama_kecamatan: z.string(),
-  })
-  .transform((row): Camera => ({
-    id: row.id,
-    name: row.name.trim(),
-    streamId: row.stream_id,
-    address: row.address?.trim() ?? "",
-    district: row.nama_kecamatan,
-    position: { lat: row.latitude, lng: row.longitude },
-  }));
-
-const CamerasResponse = z.object({
-  msg_main: z.object({ status: z.boolean() }),
-  msg_detail: z.unknown(),
+const CameraRow = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1)),
+  name: Schema.String,
+  stream_id: Schema.String.check(Schema.isPattern(/^\d+$/)),
+  address: Schema.optional(Schema.NullOr(Schema.String)),
+  latitude: coordinate,
+  longitude: coordinate,
+  nama_kecamatan: Schema.String,
 });
-const CamerasDetail = z.object({ list_data: z.array(z.unknown()) });
+
+const toCamera = (row: typeof CameraRow.Type): Camera => ({
+  id: row.id,
+  name: row.name.trim(),
+  streamId: row.stream_id,
+  address: row.address?.trim() ?? "",
+  district: row.nama_kecamatan,
+  position: { lat: row.latitude, lng: row.longitude },
+});
+
+const decodeRow = Schema.decodeUnknownOption(CameraRow);
+
+const CamerasResponse = Schema.Struct({
+  msg_main: Schema.Struct({ status: Schema.Boolean }),
+  msg_detail: Schema.Unknown,
+});
+const CamerasDetail = Schema.Struct({
+  list_data: Schema.Array(Schema.Unknown),
+});
 
 async function fetchCameras(): Promise<Camera[]> {
   const rows = await withCctvSession(async (headers) => {
@@ -56,15 +59,17 @@ async function fetchCameras(): Promise<Camera[]> {
       throw new CctvUnavailable(
         `CCTV camera list failed (HTTP ${response.status})`,
       );
-    const body = CamerasResponse.parse(await response.json());
+    const body = Schema.decodeUnknownSync(CamerasResponse)(
+      await response.json(),
+    );
     if (!body.msg_main.status) return SESSION_REJECTED;
-    return CamerasDetail.parse(body.msg_detail).list_data;
+    return Schema.decodeUnknownSync(CamerasDetail)(body.msg_detail).list_data;
   });
 
   const cameras: Camera[] = [];
   for (const row of rows) {
-    const parsed = CameraRow.safeParse(row);
-    if (parsed.success) cameras.push(parsed.data);
+    const parsed = decodeRow(row);
+    if (parsed._tag === "Some") cameras.push(toCamera(parsed.value));
   }
   if (cameras.length < rows.length) {
     console.warn(

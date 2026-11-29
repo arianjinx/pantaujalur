@@ -1,0 +1,54 @@
+import { Schema } from "effect";
+
+import { Camera, Place, Route } from "../domain/types";
+
+const Latitude = Schema.FiniteFromString.check(
+  Schema.isBetween({ minimum: -90, maximum: 90 }),
+);
+const Longitude = Schema.FiniteFromString.check(
+  Schema.isBetween({ minimum: -180, maximum: 180 }),
+);
+
+export const PointQuery = Schema.Struct({ lat: Latitude, lng: Longitude });
+
+export const RouteQuery = Schema.Struct({
+  fromLat: Latitude,
+  fromLng: Longitude,
+  toLat: Latitude,
+  toLng: Longitude,
+});
+
+export const PlacesQuery = Schema.Struct({
+  text: Schema.Trim.check(Schema.isMinLength(2), Schema.isMaxLength(200)),
+});
+
+export const StreamParams = Schema.Struct({ file: Schema.String });
+
+export const Cameras = Schema.Array(Camera);
+export const Places = Schema.Array(Place);
+export const PointLabel = Schema.NullOr(Schema.String);
+export { Route };
+
+export class Unavailable extends Schema.TaggedError<Unavailable>()(
+  "Unavailable",
+  { message: Schema.String },
+  { httpApiStatus: 502 },
+) {}
+
+export class NoRoute extends Schema.TaggedError<NoRoute>()(
+  "NoRoute",
+  { message: Schema.String },
+  { httpApiStatus: 422 },
+) {}
+
+export const API = {
+  cameras: "/api/cameras",
+  route: "/api/route",
+  places: "/api/places",
+  pointLabel: "/api/point-label",
+  stream: "/api/stream",
+} as const;
+
+export function streamUrl(streamId: string) {
+  return `${API.stream}/${streamId}.m3u8`;
+}

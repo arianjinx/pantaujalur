@@ -1,24 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-
-import {
-  cctvFetch,
-  cctvUnavailableResponse,
-  SESSION_REJECTED,
-  withCctvSession,
-} from "#/server/cctv-session";
+import { cctvFetch, SESSION_REJECTED, withCctvSession } from "./cctv-session";
 
 const STREAM_FILE = /^\d{1,40}(?:_[0-9p]{1,20})?\.(?:m3u8|ts)$/;
 
-export const Route = createFileRoute("/api/stream/$file")({
-  server: {
-    handlers: {
-      GET: ({ params }) =>
-        streamFile(params.file).catch(cctvUnavailableResponse),
-    },
-  },
-});
-
-async function streamFile(file: string): Promise<Response> {
+export async function streamFile(file: string): Promise<Response> {
   if (!STREAM_FILE.test(file)) {
     return new Response("Invalid stream file name", { status: 400 });
   }

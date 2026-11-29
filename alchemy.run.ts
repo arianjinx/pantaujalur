@@ -31,6 +31,11 @@ export const Website = Cloudflare.Website.Vite(
   Stage.pipe(
     Effect.map((stage) => ({
       name: "pantaujalur",
+      main: "src/worker/index.ts",
+      assets: {
+        notFoundHandling: "single-page-application" as const,
+        runWorkerFirst: ["/api/*"],
+      },
       compatibility: { date: "2026-10-26", flags: ["nodejs_compat"] },
       domain: APP_DOMAIN,
       workersDev: APP_DOMAIN === undefined,

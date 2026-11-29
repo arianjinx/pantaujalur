@@ -1,29 +1,40 @@
-export type LatLng = { lat: number; lng: number };
+import { Schema } from "effect";
 
-export type Camera = {
-  id: string;
-  name: string;
-  streamId: string;
-  address: string;
-  district: string;
-  position: LatLng;
-};
+export const LatLng = Schema.Struct({ lat: Schema.Number, lng: Schema.Number });
+export type LatLng = typeof LatLng.Type;
 
-export type Place = {
-  label: string;
-  position: LatLng;
-  source: "gps" | "search" | "map";
-};
+export const Camera = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  streamId: Schema.String,
+  address: Schema.String,
+  district: Schema.String,
+  position: LatLng,
+});
+export type Camera = typeof Camera.Type;
 
-export type Route = { path: LatLng[]; distanceM: number; durationS: number };
+export const PlaceSource = Schema.Literals(["gps", "search", "map"]);
 
-export type CameraOnRoute = {
-  camera: Camera;
+export const Place = Schema.Struct({
+  label: Schema.String,
+  position: LatLng,
+  source: PlaceSource,
+});
+export type Place = typeof Place.Type;
 
-  offsetM: number;
+export const Route = Schema.Struct({
+  path: Schema.Array(LatLng),
+  distanceM: Schema.Number,
+  durationS: Schema.Number,
+});
+export type Route = typeof Route.Type;
 
-  alongM: number;
-};
+export const CameraOnRoute = Schema.Struct({
+  camera: Camera,
+  offsetM: Schema.Number,
+  alongM: Schema.Number,
+});
+export type CameraOnRoute = typeof CameraOnRoute.Type;
 
 export const MALANG_CENTER: LatLng = { lat: -7.9778, lng: 112.6339 };
 
