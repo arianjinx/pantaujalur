@@ -1,0 +1,167 @@
+import { Mount, UiSchema } from "@effect/ui";
+import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Effect, Schema, Stream } from "effect";
+import * as Queue from "effect/Queue";
+
+import { streamUrl } from "../api/contract";
+import { Camera } from "../domain/types";
+
+export const StreamStatus = Schema.Literals([
+  "loading",
+  "playing",
+  "offline",
+  "failed",
+]);
+export type StreamStatus = typeof StreamStatus.Type;
+
+const STATUS_MESSAGE: Record<Exclude<StreamStatus, "playing">, string> = {
+  loading: "Connecting to live stream…",
+  offline: "This camera is offline right now.",
+  failed: "The stream could not be loaded.",
+};
+
+export const PlayStream = Mount.makeStream(
+  "PlayStream",
+  { args: { streamId: Schema.String } },
+  (video: HTMLVideoElement, { streamId }) =>
+    Stream.callback<StreamStatus>((queue) =>
+      Effect.gen(function* () {
+        const report = (status: StreamStatus) =>
+          Queue.offerUnsafe(queue, status);
+        const url = streamUrl(streamId);
+        const onPlaying = () => report("playing");
+        const onWaiting = () => report("loading");
+        const onNativeError = () => report("failed");
+        let destroyHls = () => {};
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            destroyHls();
+            video.removeEventListener("playing", onPlaying);
+            video.removeEventListener("waiting", onWaiting);
+            video.removeEventListener("error", onNativeError);
+            video.removeAttribute("src");
+            video.load();
+          }),
+        );
+        video.muted = true;
+        video.addEventListener("playing", onPlaying);
+        video.addEventListener("waiting", onWaiting);
+        const { default: Hls } = yield* Effect.promise(() => import("hls.js"));
+        if (Hls.isSupported()) {
+          const hls = new Hls();
+          destroyHls = () => {
+            hls.destroy();
+            destroyHls = () => {};
+          };
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (!data.fatal) return;
+            report(data.response?.code === 404 ? "offline" : "failed");
+            destroyHls();
+          });
+          hls.loadSource(url);
+          hls.attachMedia(video);
+        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.addEventListener("error", onNativeError);
+          video.src = url;
+        } else report("failed");
+      }),
+    ),
+);
+
+export const CameraPlayerMessage = UiSchema.TaggedEnum({
+  ChangedStreamStatus: { status: StreamStatus },
+  ClickedClose: {},
+  ClickedBackdrop: {},
+  PressedEscape: {},
+});
+
+export const CameraPlayerEvents = UiSchema.TaggedEnum({
+  RequestedClose: {},
+});
+
+const Msg = CameraPlayerMessage;
+const Events = CameraPlayerEvents;
+
+export const CameraPlayer = Html.component({
+  name: "CameraPlayer",
+  props: Schema.Struct({ camera: Camera }),
+  model: Schema.Struct({ status: StreamStatus }),
+  message: CameraPlayerMessage,
+  events: CameraPlayerEvents,
+}).make({
+  init: () => ({ status: "loading" as const }),
+  update: {
+    ChangedStreamStatus: ($, { status }) => $.evolve({ status }),
+    ClickedClose: ($) => $.emit(Events.RequestedClose()),
+    ClickedBackdrop: ($) => $.emit(Events.RequestedClose()),
+    PressedEscape: ($) => $.emit(Events.RequestedClose()),
+  },
+  subscriptions: () => [
+    HtmlSubscription.onDocument("keydown", ({ key }) =>
+      key === "Escape" ? Msg.PressedEscape() : undefined,
+    ),
+  ],
+  view: (h, model) => {
+    const { camera } = h.props;
+    return h.div
+      .class(
+        "fixed inset-0 z-[2000] flex items-center justify-center bg-black/60 p-3",
+      )
+      .children(
+        h.div
+          .class("absolute inset-0")
+          .attr("aria-hidden", "true")
+          .on("click", Msg.ClickedBackdrop()),
+        h.div
+          .attrs({
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": `Live camera: ${camera.name}`,
+          })
+          .class(
+            "relative w-full max-w-3xl overflow-hidden rounded-lg bg-white shadow-2xl",
+          )
+          .children(
+            h.div
+              .class("flex items-start justify-between gap-3 px-4 py-3")
+              .children(
+                h.div
+                  .class("min-w-0")
+                  .children(
+                    h.h2.class("truncate font-semibold").children(camera.name),
+                    h.p
+                      .class("truncate text-xs text-slate-500")
+                      .children(`${camera.district} · ${camera.address}`),
+                  ),
+                h.button
+                  .attr("type", "button")
+                  .class("btn")
+                  .on("click", Msg.ClickedClose())
+                  .children("Close"),
+              ),
+            h.div.class("relative aspect-video bg-black").children(
+              h.video
+                .class("h-full w-full")
+                .attrs({
+                  autoplay: "",
+                  muted: "",
+                  playsinline: "",
+                  controls: "",
+                  "data-testid": "camera-video",
+                })
+                .onMount(
+                  PlayStream({ streamId: camera.streamId }).pipe(
+                    Mount.map((status) => Msg.ChangedStreamStatus({ status })),
+                  ),
+                ),
+              model.status !== "playing" &&
+                h.p
+                  .class(
+                    "pointer-events-none absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-white",
+                  )
+                  .children(STATUS_MESSAGE[model.status]),
+            ),
+          ),
+      );
+  },
+});

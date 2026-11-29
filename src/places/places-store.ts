@@ -1,36 +1,39 @@
-import { useSyncExternalStore } from "react";
-import { z } from "zod";
+import { Schema } from "effect";
 
-import { type LatLng, pinLabel, type Place } from "../domain/types";
+import { type LatLng, pinLabel, Place } from "../domain/types";
 
-const PlaceSchema = z.object({
-  label: z.string(),
-  position: z.object({ lat: z.number(), lng: z.number() }),
-  source: z.enum(["gps", "search", "map"]),
+export const SavedPlace = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  place: Place,
 });
+export type SavedPlace = typeof SavedPlace.Type;
 
-const PlacesStateSchema = z.object({
-  version: z.literal(1),
-  saved: z.array(
-    z.object({ id: z.string(), name: z.string(), place: PlaceSchema }),
-  ),
-  recentPlaces: z.array(
-    z.object({ place: PlaceSchema, lastUsedAt: z.number() }),
-  ),
-  recentTrips: z.array(
-    z.object({
-      origin: PlaceSchema,
-      destination: PlaceSchema,
-      lastUsedAt: z.number(),
-      uses: z.number(),
-    }),
-  ),
+export const RecentPlace = Schema.Struct({
+  place: Place,
+  lastUsedAt: Schema.Number,
 });
+export type RecentPlace = typeof RecentPlace.Type;
 
-export type PlacesState = z.infer<typeof PlacesStateSchema>;
-export type SavedPlace = PlacesState["saved"][number];
-export type RecentPlace = PlacesState["recentPlaces"][number];
-export type RecentTrip = PlacesState["recentTrips"][number];
+export const RecentTrip = Schema.Struct({
+  origin: Place,
+  destination: Place,
+  lastUsedAt: Schema.Number,
+  uses: Schema.Number,
+});
+export type RecentTrip = typeof RecentTrip.Type;
+
+export const PlacesState = Schema.Struct({
+  version: Schema.Literal(1),
+  saved: Schema.Array(SavedPlace),
+  recentPlaces: Schema.Array(RecentPlace),
+  recentTrips: Schema.Array(RecentTrip),
+});
+export type PlacesState = typeof PlacesState.Type;
+
+const decodePlaces = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PlacesState),
+);
 
 export const EMPTY_PLACES: PlacesState = {
   version: 1,
@@ -205,59 +208,24 @@ export function placeSuggestions(
 
 export function parsePlaces(raw: string | null): PlacesState {
   if (raw === null) return EMPTY_PLACES;
+  const parsed = decodePlaces(raw);
+  return parsed._tag === "Some" ? parsed.value : EMPTY_PLACES;
+}
+
+export const PLACES_KEY = "pantaujalur:places";
+
+export function readPlaces(): PlacesState {
   try {
-    const parsed = PlacesStateSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : EMPTY_PLACES;
+    return parsePlaces(localStorage.getItem(PLACES_KEY));
   } catch {
     return EMPTY_PLACES;
   }
 }
 
-const STORAGE_KEY = "pantaujalur:places";
-const listeners = new Set<() => void>();
-let cache: { raw: string | null; state: PlacesState } = {
-  raw: null,
-  state: EMPTY_PLACES,
-};
-
-function readRaw(): string | null {
+export function writePlaces(state: PlacesState) {
   try {
-    return localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function snapshot(): PlacesState {
-  const raw = readRaw();
-  if (raw !== cache.raw) cache = { raw, state: parsePlaces(raw) };
-  return cache.state;
-}
-
-function onStorage(event: StorageEvent) {
-  if (event.key === STORAGE_KEY || event.key === null)
-    for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  if (listeners.size === 0) window.addEventListener("storage", onStorage);
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) window.removeEventListener("storage", onStorage);
-  };
-}
-
-export function updatePlaces(update: (state: PlacesState) => PlacesState) {
-  const next = update(snapshot());
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    localStorage.setItem(PLACES_KEY, JSON.stringify(state));
   } catch {
     return;
   }
-  for (const listener of listeners) listener();
-}
-
-export function usePlaces(): PlacesState {
-  return useSyncExternalStore(subscribe, snapshot, () => EMPTY_PLACES);
 }
