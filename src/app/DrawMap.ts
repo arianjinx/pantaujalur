@@ -55,27 +55,79 @@ function fit(leaflet: typeof L, map: L.Map, args: MapArgs) {
   else map.fitBounds(leaflet.latLngBounds(points), { padding: [40, 40] });
 }
 
+const PANES = [
+  ["route", 405],
+  ["cameras", 410],
+  ["onRoute", 415],
+  ["endpoints", 420],
+] as const;
+
+type Pane = (typeof PANES)[number][0];
+
+function makeLayers(leaflet: typeof L, map: L.Map) {
+  for (const [name, zIndex] of PANES)
+    map.createPane(name).style.zIndex = String(zIndex);
+  const group = () => leaflet.layerGroup().addTo(map);
+  return {
+    route: group(),
+    cameras: group(),
+    onRoute: group(),
+    endpoints: group(),
+    markers: new Map<string, L.CircleMarker>(),
+    keys: new Map<Pane, string>(),
+  };
+}
+
+type Layers = ReturnType<typeof makeLayers>;
+
+function changed(layers: Layers, pane: Pane, key: string) {
+  if (layers.keys.get(pane) === key) return false;
+  layers.keys.set(pane, key);
+  return true;
+}
+
 function draw(
   leaflet: typeof L,
-  layer: L.LayerGroup,
+  layers: Layers,
   args: MapArgs,
   report: (value: MapReport) => void,
 ) {
-  layer.clearLayers();
-  if (args.route)
-    leaflet
-      .polyline([...args.route.path], {
-        color: "#2563eb",
-        weight: 5,
-        opacity: 0.8,
-      })
-      .addTo(layer);
+  const route = args.route;
+  if (
+    changed(
+      layers,
+      "route",
+      fitKey({ ...args, origin: null, destination: null }),
+    )
+  ) {
+    layers.route.clearLayers();
+    if (route)
+      leaflet
+        .polyline([...route.path], {
+          pane: "route",
+          color: "#2563eb",
+          weight: 5,
+          opacity: 0.8,
+        })
+        .addTo(layers.route);
+  }
 
   const onRoute = new Set(args.camerasOnRoute.map((c) => c.camera.id));
-  for (const camera of args.cameras) {
-    if (onRoute.has(camera.id)) continue;
-    leaflet
+  const offRoute = new Map(
+    args.cameras
+      .filter((camera) => !onRoute.has(camera.id))
+      .map((camera) => [camera.id, camera]),
+  );
+  for (const [id, marker] of layers.markers)
+    if (!offRoute.has(id)) {
+      marker.remove();
+      layers.markers.delete(id);
+    }
+  for (const [id, camera] of offRoute) {
+    if (layers.markers.has(id)) continue;
+    const marker = leaflet
       .circleMarker(camera.position, {
+        pane: "cameras",
         radius: 4,
         bubblingMouseEvents: false,
         color: "#334155",
@@ -86,41 +138,58 @@ function draw(
       })
       .bindTooltip(camera.name)
       .on("click", () => report(MapReport.ClickedCamera({ camera })))
-      .addTo(layer);
+      .addTo(layers.cameras);
+    layers.markers.set(id, marker);
   }
 
-  args.camerasOnRoute.forEach(({ camera }, index) => {
-    leaflet
-      .circleMarker(camera.position, {
-        radius: camera.id === args.selectedCameraId ? 10 : 7,
-        bubblingMouseEvents: false,
-        color: "#9a3412",
-        weight: 2,
-        fillColor: "#f97316",
-        fillOpacity: 0.95,
-      })
-      .bindTooltip(`${index + 1}. ${camera.name}`)
-      .on("click", () => report(MapReport.ClickedCamera({ camera })))
-      .addTo(layer);
-  });
+  const onRouteKey = JSON.stringify([
+    args.camerasOnRoute.map((c) => c.camera.id),
+    args.selectedCameraId,
+  ]);
+  if (changed(layers, "onRoute", onRouteKey)) {
+    layers.onRoute.clearLayers();
+    args.camerasOnRoute.forEach(({ camera }, index) => {
+      leaflet
+        .circleMarker(camera.position, {
+          pane: "onRoute",
+          radius: camera.id === args.selectedCameraId ? 10 : 7,
+          bubblingMouseEvents: false,
+          color: "#9a3412",
+          weight: 2,
+          fillColor: "#f97316",
+          fillOpacity: 0.95,
+        })
+        .bindTooltip(`${index + 1}. ${camera.name}`)
+        .on("click", () => report(MapReport.ClickedCamera({ camera })))
+        .addTo(layers.onRoute);
+    });
+  }
 
-  const endpoint = (place: Place, color: string, title: string) =>
-    leaflet
-      .circleMarker(place.position, {
-        radius: 9,
-        color: "#fff",
-        weight: 3,
-        fillColor: color,
-        fillOpacity: 1,
-      })
-      .bindTooltip(title, {
-        permanent: true,
-        direction: "top",
-        offset: [0, -8],
-      })
-      .addTo(layer);
-  if (args.origin) endpoint(args.origin, "#16a34a", "Origin");
-  if (args.destination) endpoint(args.destination, "#dc2626", "Destination");
+  const endpointsKey = JSON.stringify([
+    args.origin?.position ?? null,
+    args.destination?.position ?? null,
+  ]);
+  if (changed(layers, "endpoints", endpointsKey)) {
+    layers.endpoints.clearLayers();
+    const endpoint = (place: Place, color: string, title: string) =>
+      leaflet
+        .circleMarker(place.position, {
+          pane: "endpoints",
+          radius: 9,
+          color: "#fff",
+          weight: 3,
+          fillColor: color,
+          fillOpacity: 1,
+        })
+        .bindTooltip(title, {
+          permanent: true,
+          direction: "top",
+          offset: [0, -8],
+        })
+        .addTo(layers.endpoints);
+    if (args.origin) endpoint(args.origin, "#16a34a", "Origin");
+    if (args.destination) endpoint(args.destination, "#dc2626", "Destination");
+  }
 }
 
 export const DrawMap = Mount.makeStream(
@@ -147,7 +216,7 @@ export const DrawMap = Mount.makeStream(
             attribution: ATTRIBUTION,
           })
           .addTo(map);
-        const layer = leaflet.layerGroup().addTo(map);
+        const layers = makeLayers(leaflet, map);
         map.on("click", (event) =>
           report(
             MapReport.Clicked({
@@ -160,7 +229,7 @@ export const DrawMap = Mount.makeStream(
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
             node.classList.toggle("cursor-crosshair", args.picking);
-            draw(leaflet, layer, args, report);
+            draw(leaflet, layers, args, report);
             const key = fitKey(args);
             if (key !== fitted) {
               fitted = key;
