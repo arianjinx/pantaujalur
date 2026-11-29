@@ -678,7 +678,7 @@ export const CameraWallNoDeps = CameraWallDef.make({
                   "data-active": String(index === activePage),
                 })
                 .class(
-                  "[container-type:size] flex h-full w-full shrink-0 snap-start snap-always items-start justify-center p-2",
+                  "[container-type:size] flex h-full w-full shrink-0 snap-start snap-always items-center justify-center p-2",
                 )
                 .children(
                   h.div
