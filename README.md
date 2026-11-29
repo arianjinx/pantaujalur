@@ -61,10 +61,10 @@ ok - no uncaught page errors
 
 ## How it works
 
-The browser asks the app server for the cameras and the route. The server calls the city, OSRM and Nominatim. The map tiles come straight from OpenStreetMap:
+The page is a static single-page app on Workers Static Assets. It asks the `/api` Worker for the cameras and the route. The server calls the city, OSRM and Nominatim. The map tiles come straight from OpenStreetMap:
 
 ```text
-browser ──► app server (TanStack Start) ──► cctv.malangkota.go.id   camera list, HLS streams
+browser ──► /api Worker (Effect HttpApi) ──► cctv.malangkota.go.id   camera list, HLS streams
    │                                    ──► OSRM, Nominatim          route, place search
    └──► OpenStreetMap tiles
 ```
@@ -82,7 +82,7 @@ Know these limits before you rely on the app:
 
 ## Configuration
 
-`bun run dev` needs no configuration. The app server reads these variables only for the relay and the deploy:
+`bun run dev` needs no configuration. The Worker reads these variables only for the relay and the deploy:
 
 | Variable                | Default       | Required              | Meaning                                                                                             |
 | ----------------------- | ------------- | --------------------- | --------------------------------------------------------------------------------------------------- |
@@ -174,18 +174,20 @@ To check that your machine can reach the city, open <http://localhost:1337/api/c
 
 ## Project structure
 
-| Path             | What it holds                                                                              |
-| ---------------- | ------------------------------------------------------------------------------------------ |
-| `src/domain`     | `camerasAlongRoute`, which keeps the cameras near the route and orders them from the start |
-| `src/flow`       | The XState machine for picking a start and a destination                                   |
-| `src/places`     | Recent trips and saved places, in `localStorage`                                           |
-| `src/server`     | The city session, the camera list, and OSRM and Nominatim calls                            |
-| `src/routes`     | The home screen, `GET /api/cameras` and the stream proxy `GET /api/stream/{file}`          |
-| `src/components` | The map, the camera list, the live player, and the wall with its photo queue               |
-| `relay`          | The relay for a deployed Worker                                                            |
-| `scripts`        | The e2e scripts, the gate, the relay installer, and the meter in `scripts/frontier`        |
-| `testdata`       | Recorded routes, place searches, cameras and screen states that the score replays          |
-| `video`          | The Remotion project for `bun run demo:record`                                             |
+| Path             | What it holds                                                                                  |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| `src/domain`     | `camerasAlongRoute`, which keeps the cameras near the route and orders them from the start     |
+| `src/flow`       | The route flow: a tagged-union state and the events that move it                               |
+| `src/places`     | Recent trips and saved places, in `localStorage`                                               |
+| `src/server`     | The city session, the camera list, and OSRM and Nominatim calls                                |
+| `src/app`        | The Effect UI screens: home, the map mount, the camera list, the live player and the wall      |
+| `src/api`        | The HttpApi contract the Worker serves and the browser calls                                   |
+| `src/worker`     | The Worker for `/api/*`, with `GET /api/cameras` and the stream proxy `GET /api/stream/{file}` |
+| `src/components` | The wall's photo queue, frame capture and frame store                                          |
+| `relay`          | The relay for a deployed Worker                                                                |
+| `scripts`        | The e2e scripts, the gate, the relay installer, and the meter in `scripts/frontier`            |
+| `testdata`       | Recorded routes, place searches, cameras and screen states that the score replays              |
+| `video`          | The Remotion project for `bun run demo:record`                                                 |
 
 ## Contributing
 

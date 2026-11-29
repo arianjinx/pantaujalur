@@ -103,14 +103,13 @@ export function budget(root: string, all: boolean) {
     );
   }
 
-  const wall = readFileSync(
-    join(root, "src/components/CameraWall.tsx"),
-    "utf8",
-  );
-  if (/<video[\s>]/.test(wall)) fails.push("CameraWall.tsx mounts a <video>");
+  const wall = readFileSync(join(root, "src/app/CameraWall.ts"), "utf8");
+  if (/<video[\s>]|\bh\.video\b|createElement\(\s*["'`]video/.test(wall)) {
+    fails.push("CameraWall.ts mounts a <video>");
+  }
 
   const proxy = regexLiteral(
-    readFileSync(join(root, "src/routes/api/stream/$file.ts"), "utf8"),
+    readFileSync(join(root, "src/server/stream.ts"), "utf8"),
   );
   const relay = regexLiteral(
     readFileSync(join(root, "relay/server.ts"), "utf8"),
