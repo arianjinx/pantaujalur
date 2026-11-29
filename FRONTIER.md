@@ -2,18 +2,18 @@
 
 The current score for each rung, then the evidence for every step, newest first. FRONTIER.jsonl holds the same steps as one JSON line each, including rejected attempts.
 
-| Rung | Name         | Score                                                           | Frontier                                     | Commit  |
-| ---- | ------------ | --------------------------------------------------------------- | -------------------------------------------- | ------- |
-| R0   | Gate         | yes                                                             | yes                                          | 55bd8ac |
-| R1   | Geometry     | 1881/1881 (max error 0.0116 m offset, 0.0688 m along)           | every probe                                  | 55bd8ac |
-| R2   | Place search | 18/22                                                           | 22/22                                        | 55bd8ac |
-| R3   | City budget  | 6/6                                                             | 6/6                                          | 55bd8ac |
-| R4   | States       | 0/12                                                            | 12/12                                        | 55bd8ac |
-| R5   | Flows        | 2/3 (a different script failed in each of two runs, under load) | 3/3                                          | 55bd8ac |
-| R6   | UI rules     | 58/77                                                           | every check                                  | 55bd8ac |
-| R8   | Direction    | 52/166 (every camera kept, the 114 facing away too)             | 166/166, once the operator confirms the rule | 55bd8ac |
-| R7   | Speed        | 50, 100, 92, 91 (1 of 4 at the bar)                             | 90, 100, 100, 100                            | 55bd8ac |
-| R9   | Taste        | manual                                                          | the operator's yes                           | 55bd8ac |
+| Rung | Name         | Score                                                 | Frontier                                     | Commit  |
+| ---- | ------------ | ----------------------------------------------------- | -------------------------------------------- | ------- |
+| R0   | Gate         | yes                                                   | yes                                          | f134ff9 |
+| R1   | Geometry     | 1881/1881 (max error 0.0116 m offset, 0.0688 m along) | every probe                                  | f134ff9 |
+| R2   | Place search | 18/22                                                 | 22/22                                        | f134ff9 |
+| R3   | City budget  | 6/6                                                   | 6/6                                          | f134ff9 |
+| R4   | States       | 0/12                                                  | 12/12                                        | f134ff9 |
+| R5   | Flows        | 3/3                                                   | 3/3                                          | f134ff9 |
+| R6   | UI rules     | 58/77                                                 | every check                                  | f134ff9 |
+| R8   | Direction    | 52/166 (every camera kept, the 114 facing away too)   | 166/166, once the operator confirms the rule | f134ff9 |
+| R7   | Speed        | 55, 100, 96, 100 (2 of 4 at the bar)                  | 90, 100, 100, 100                            | f134ff9 |
+| R9   | Taste        | manual                                                | the operator's yes                           | 55bd8ac |
 
 The scaffold commit is the one that adds this file. `scripts/score` printed `3e4a05a+dirty` because the ledger was not committed yet. The measured tree is that commit's tree. The swarm remeasure at `8ef982e` is on `origin/cursor/swarm-frontier-ac5c`; main squashed it into `fc1d2b9`, whose `src`, `relay` and `testdata` are the same.
 
@@ -28,6 +28,32 @@ A speed number counts only when measured this way:
 - Record the exact command, both commits, and the hardware.
 
 ## Evidence
+
+### 2026-11-29 Effect UI rewrite
+
+- What changed: the app moved from React, TanStack Start, TanStack Query and XState to Effect v4 and Effect UI (`@effect/ui` pinned to commit `5ea1d77`), a single-page app on Workers Static Assets with one Effect `HttpApi` Worker for `/api/*`. Deviations from `STACK.md` are in `docs/DEVIATIONS.md`.
+- Commands, on `f134ff9` against `306f9c9` (main): `scripts/verify.sh`, then `SCORE_UI=1 SCORE_FLOWS=1 SCORE_SPEED=1 scripts/score --all` with `bun run dev` on each tree. Machine: Apple M4, 10 cores, macOS 27.2.1, Chrome 158.0.8127.38, load 1.6 to 2.6.
+- R0: yes. Lint clean, `bun check` clean, `bun test` 86 pass and 0 fail (77 on main), the build finished, `verify: green`. The score run printed `f134ff9+dirty` for two untracked measuring scripts, which also failed its lint; the gate passed once they were moved out.
+- R1 1881/1881, R2 18/22, R3 6/6, R4 0/12, R6 58/77 and R8 52/166, each with the same failing checks as main, compared line by line. R3 now reads `src/app/CameraWall.ts` and `src/server/stream.ts`, and its no-video check also catches `h.video` and `createElement("video")`.
+- R5: 3/3. `e2e`, `e2e:wall` and `e2e:places` pass unchanged. The wall opened 40 cameras in 8.1 s with 42 playlists, at most 3 captures at once.
+- R7: performance 55, accessibility 100, best practices 96, SEO 100, the same in all three runs (main: 50, 100, 92, 91). SEO first fell to 83: the SPA fallback answered `/robots.txt` with the page. A real `robots.txt` and a meta description took it to 100.
+- Speed, by the method above, on the built Workers (`vite preview`, workerd) of `306f9c9` (A) and `42f45ef` (B), 8 interleaved pairs, `lighthouse@13.6.0` mobile, then a Playwright run at 390x844 with 4x CPU throttle. Paired medians, 95% CI of the mean ratio:
+
+  | Measure                                   | main     | rewrite  | Change                                                                                         |
+  | ----------------------------------------- | -------- | -------- | ---------------------------------------------------------------------------------------------- |
+  | JS loaded by `/`, gzip                    | 217.1 kB | 159.7 kB | 1.36x less                                                                                     |
+  | Lighthouse performance                    | 76       | 81.5     | +5 (CI +3.9 to +6.6)                                                                           |
+  | Largest contentful paint                  | 6846 ms  | 5067 ms  | 1.38x (CI 1.28 to 1.50)                                                                        |
+  | First contentful paint                    | 1055 ms  | 905 ms   | 1.17x (CI 1.16 to 1.17)                                                                        |
+  | Total blocking time                       | 11 ms    | 0 ms     | -10 ms (CI -16 to -4)                                                                          |
+  | Page open to map ready                    | 283 ms   | 208 ms   | 1.32x (CI 1.26 to 1.38)                                                                        |
+  | Destination click to route, list and line | 605.5 ms | 606.4 ms | median paired -4.7 ms; CI of the mean -59 to +126 ms, one pair hit a 306 ms slower OSRM answer |
+
+- The goal was 2x on JS and on one user timing. Neither reached it. Leaflet is the same 43 kB in both. The rest, framework and app code together, is 116 kB gzip on Effect UI against 172 kB on React and TanStack. The route timing is the route request (about 520 ms on both, OSRM) plus about 80 ms of drawing.
+- A rejected step: the first 8 pairs on `9cfe17f` had the route timing 13 ms slower (CI +5 to +22 ms), because the map redrew all 251 markers on each change. `42f45ef` draws only the layers whose inputs changed, and the second 8 pairs above show no loss.
+- Dependencies: 28 direct to 16, 314 locked packages to 223, `node_modules` 796 MB to 753 MB. Most of what is left is the deploy toolchain: `@distilled.cloud` 215 MB and `@cloudflare` 147 MB under Alchemy.
+- `alchemy plan --stage prod` ran as a dry run. It plans a `Website` update. It also plans to delete `CctvRelay` and `CctvRelayRecord` and to unbind the relay variables, the same as main does from a shell without `RELAY_HOSTNAME` and `RELAY_ZONE`. Nothing was deployed.
+- Not verified: a deploy, R7 on the deployed Worker, and the operator's eye (R9).
 
 ### 2026-11-25 frontier review remeasure
 
