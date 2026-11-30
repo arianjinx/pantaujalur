@@ -17,6 +17,7 @@ import { SearchPlaces } from "../queries/SearchPlaces";
 
 export const SEARCH_DEBOUNCE_MS = 450;
 export const MIN_SEARCH_LENGTH = 3;
+const SEARCH_KEYS = new Set(["Escape", "Enter"]);
 
 const SearchInput = Html.ref("SearchInput", "input");
 
@@ -116,8 +117,13 @@ export const PlaceInput = PlaceInputDef.make({
     SettledSearch: ($, { text }) => $.evolve({ query: text }),
     FocusedSearch: ($) => $.evolve({ focused: true }),
     BlurredSearch: ($) => $.evolve({ focused: false }),
-    PressedSearchKey: ($, { key }) =>
-      key === "Escape" ? $.run(blurSearch) : $.model,
+    PressedSearchKey: ($, { key }) => {
+      if (key === "Escape") return $.run(blurSearch);
+      const text = $.model.text.trim();
+      return key === "Enter" && text.length >= MIN_SEARCH_LENGTH
+        ? $.evolve({ query: text })
+        : $.model;
+    },
     ClickedPlace: ($, { place }) =>
       $.evolve({ text: "" }).run(blurSearch).emit(Events.Chose({ place })),
     ClickedClear: ($) => $.emit(Events.Cleared()),
@@ -321,7 +327,7 @@ export const PlaceInput = PlaceInputDef.make({
             .on("focus", Msg.FocusedSearch())
             .on("blur", Msg.BlurredSearch())
             .on("keydown", ({ key }) =>
-              key === "Escape" ? Msg.PressedSearchKey({ key }) : undefined,
+              SEARCH_KEYS.has(key) ? Msg.PressedSearchKey({ key }) : undefined,
             ),
           (suggestions.length > 0 || showResults) &&
             h.div
