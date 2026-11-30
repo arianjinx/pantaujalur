@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 
-import { NoRoute, Unavailable } from "../api/contract";
+import { API, NoRoute, Unavailable } from "../api/contract";
 import { PantauApi } from "../api/PantauApi";
 import { getCameras } from "../server/cctv-cameras";
 import { CctvUnavailable } from "../server/cctv-session";
@@ -67,6 +67,32 @@ const ApiLive = HttpApiBuilder.layer(PantauApi).pipe(
 
 const { handler } = HttpRouter.toWebHandler(ApiLive, { disableLogger: true });
 
+const DAY_S = 24 * 60 * 60;
+const BROWSER_CACHE: Partial<Record<string, string>> = {
+  [API.cameras]: `public, max-age=600, stale-while-revalidate=${DAY_S}`,
+  [API.route]: `public, max-age=${DAY_S}`,
+  [API.places]: `public, max-age=${DAY_S}`,
+  [API.pointLabel]: `public, max-age=${DAY_S}`,
+};
+
+async function withBrowserCache(request: Request): Promise<Response> {
+  const response = await handler(request);
+  const policy = BROWSER_CACHE[new URL(request.url).pathname];
+  if (
+    request.method !== "GET" ||
+    policy === undefined ||
+    response.status !== 200
+  )
+    return response;
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", policy);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
-  fetch: (request: Request) => handler(request),
+  fetch: withBrowserCache,
 };
