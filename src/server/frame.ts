@@ -16,6 +16,8 @@ import { STREAM_FILE } from "./stream";
 export const RANGE_BYTES = 65_536;
 export const MAX_RANGES = 2;
 export const MAX_CITY_CAPTURES = 6;
+export const MAX_WAITING_CAPTURES = 32;
+export const SLOT_LOST_AFTER_MS = 30_000;
 export const MAX_MEMORY_FRAMES = 256;
 export const MAX_MEMORY_BYTES = 8 * 1024 * 1024;
 const CAPTURE_TIMEOUT_MS = 20_000;
@@ -41,6 +43,8 @@ type Held = { outcome: Outcome; at: number; bytes: number };
 
 type Capture = { outcome: Promise<Outcome>; startedAt: number };
 
+type Slot = { since: number };
+
 export type FrameRequest = {
   streamId: string;
   fresh: boolean;
@@ -51,19 +55,19 @@ export type FrameRequest = {
 const held = new Map<string, Held>();
 let heldBytes = 0;
 const inFlight = new Map<string, Capture>();
-let citySlotsInUse = 0;
-const waitingForSlot: (() => void)[] = [];
+const citySlots = new Set<Slot>();
+const waitingForSlot: ((slot: Slot) => void)[] = [];
 
 export function forgetFrames() {
   held.clear();
   heldBytes = 0;
   inFlight.clear();
-  citySlotsInUse = 0;
+  citySlots.clear();
   waitingForSlot.length = 0;
 }
 
 export function cityCapturesRunning() {
-  return citySlotsInUse;
+  return citySlots.size;
 }
 
 function hold(streamId: string, outcome: Outcome) {
@@ -97,17 +101,35 @@ function recall(streamId: string, fresh: boolean): Outcome | null {
   return null;
 }
 
-async function citySlot(): Promise<() => void> {
-  if (citySlotsInUse >= MAX_CITY_CAPTURES)
-    await new Promise<void>((resolve) => waitingForSlot.push(resolve));
-  else citySlotsInUse++;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
+function takeSlot(): Slot {
+  const slot = { since: Date.now() };
+  citySlots.add(slot);
+  return slot;
+}
+
+function handOutSlots() {
+  for (const slot of citySlots)
+    if (Date.now() - slot.since > SLOT_LOST_AFTER_MS) citySlots.delete(slot);
+  while (citySlots.size < MAX_CITY_CAPTURES) {
     const next = waitingForSlot.shift();
-    if (next) next();
-    else citySlotsInUse--;
+    if (!next) return;
+    next(takeSlot());
+  }
+}
+
+async function citySlot(): Promise<() => void> {
+  handOutSlots();
+  if (
+    citySlots.size >= MAX_CITY_CAPTURES &&
+    waitingForSlot.length >= MAX_WAITING_CAPTURES
+  )
+    throw new CctvUnavailable("Too many captures are waiting");
+  const slot =
+    citySlots.size < MAX_CITY_CAPTURES
+      ? takeSlot()
+      : await new Promise<Slot>((resolve) => waitingForSlot.push(resolve));
+  return () => {
+    if (citySlots.delete(slot)) handOutSlots();
   };
 }
 
@@ -344,10 +366,11 @@ async function captureOnce(
   key: string,
   waitUntil: FrameRequest["waitUntil"],
 ): Promise<Outcome> {
-  const release = await citySlot();
-  const signal = AbortSignal.timeout(CAPTURE_TIMEOUT_MS);
+  let release = () => {};
   let outcome: Outcome;
   try {
+    release = await citySlot();
+    const signal = AbortSignal.timeout(CAPTURE_TIMEOUT_MS);
     outcome = await Promise.race([
       capture(streamId, signal),
       abandoned(signal),

@@ -16,7 +16,9 @@ import {
   cityCapturesRunning,
   forgetFrames,
   MAX_CITY_CAPTURES,
+  MAX_WAITING_CAPTURES,
   RANGE_BYTES,
+  SLOT_LOST_AFTER_MS,
   streamFrame,
 } from "./frame";
 
@@ -375,6 +377,55 @@ describe("streamFrame", () => {
     expect(answers.map((r) => r.status)).toEqual(Array(8).fill(200));
     expect(cityAsks().filter((path) => path.endsWith(".m3u8"))).toHaveLength(7);
     expect(cityAsks().at(-2)).toBe("/cctv-stream/streams/7.m3u8");
+    expect(cityCapturesRunning()).toBe(0);
+  });
+
+  test("a full waiting line answers 502 at once and asks the city nothing more", async () => {
+    city.segmentName = "0_0p28257.ts";
+    city.playlist = livePlaylist.replaceAll("42_", "0_");
+    let open = () => {};
+    playlistGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const ids = Array.from(
+      { length: MAX_CITY_CAPTURES + MAX_WAITING_CAPTURES },
+      (_, i) => String(i + 1),
+    );
+    const asked = ids.map((id) => ask(id));
+    await Bun.sleep(5);
+    const refused = await ask("999").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(CctvUnavailable);
+    expect(cityAsks().filter((path) => path.endsWith(".m3u8"))).toHaveLength(
+      MAX_CITY_CAPTURES,
+    );
+    open();
+    const answers = await Promise.all(asked);
+    expect(answers.every((r) => r.status === 200)).toBe(true);
+    expect(cityAsks()).not.toContain("/cctv-stream/streams/999.m3u8");
+    expect(cityCapturesRunning()).toBe(0);
+  });
+
+  test("a slot whose capture never came back is given out again after 30 s", async () => {
+    city.segmentName = "0_0p28257.ts";
+    city.playlist = livePlaylist.replaceAll("42_", "0_");
+    let open = () => {};
+    playlistGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const stuck = ["1", "2", "3", "4", "5", "6"].map((id) => ask(id));
+    const waiting = ask("7");
+    await Bun.sleep(5);
+    expect(cityCapturesRunning()).toBe(6);
+    playlistGate = null;
+    later(SLOT_LOST_AFTER_MS + 1);
+    const next = ask("8");
+    expect((await waiting).status).toBe(200);
+    expect((await next).status).toBe(200);
+    open();
+    await Promise.all(stuck);
     expect(cityCapturesRunning()).toBe(0);
   });
 
