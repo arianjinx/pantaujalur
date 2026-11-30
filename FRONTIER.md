@@ -29,6 +29,45 @@ A speed number counts only when measured this way:
 
 ## Evidence
 
+### 2026-11-30 the wall in one request per camera, the player from the press
+
+- Commits `7175ddf` to `1c91956`, against `5f2dfed`. The owner's rule for this step: no gain may add load on the city or cost on Cloudflare.
+- Wall, capture: the browser asks `GET /api/frame/{streamId}` once per camera. The Worker reads the playlist, then at most two 64 KiB ranges of the newest segment, and answers with the keyframe. The browser decodes it and encodes the JPEG as before. A browser without `VideoDecoder`, or a segment with no keyframe (422), uses the playlist and hls.js as before.
+- Wall, limits in `src/server/frame.ts`: one capture per stream per 10 s, `fresh=1` included. A frame is shared for 60 s, in the isolate and in `caches.default`. At most 6 captures run toward the city per isolate, and at most 32 wait. Past that the answer is 502 at once, with no city request. A slot older than 30 s is taken back. There is no timer, no retry loop and no new Cloudflare resource.
+- Wall, queue: one queue per route, opened with no demand. It captures only after a click on Watch all, or a mouse or pen press on it. A route on screen with the wall closed makes 0 requests to `/api/stream` and `/api/frame` (4 fast and 3 slow runs each arm, and the e2e check, 5 s). With the live player open, the captures in flight finish and no other starts.
+- Player: the playlist and the first segment are asked for at mount, or at a mouse or pen press on the camera. hls.js takes both through its loaders, so each is fetched once. The first segment's keyframe shows as a live picture before the video starts. A press with no click within 1 s aborts both requests. Touch and keyboard fetch at mount.
+- Relay: forwards `Range` and returns `Content-Range`. Until the relay is installed again, the Worker gets the whole segment, reads at most 128 KiB and cancels.
+- Harness: the Playwright script of the step below, outside the repo, against the built Workers of both trees behind the same gzip proxy, Chrome at 390x844, a fresh context per run. Trip: Stasiun Malang to Jl. Kayutangan, 19 cameras. Order A B, B A. Fast is the Mac's own link. Slow is CDP 150 ms RTT, 1.6 Mbps down, 750 kbps up, 4x CPU. Machine: `darwin 27.2.0`, 10 cores, load 3.2 to 10.7.
+- The series is 4 fast pairs and 3 slow pairs, fewer than the 6 the method asks for. That was a choice: the city answered slowly all afternoon (one playlist took 0.08 to 2.8 s, against about 55 ms in the morning), and more runs would have added load. Only the request counts below meet the method's bar. The times are medians with wide intervals, and no time here is a claim.
+
+  | Measure                               | Before  | After   | Factor (CI)          | Pairs |
+  | ------------------------------------- | ------- | ------- | -------------------- | ----- |
+  | Requests for a 19-camera wall, fast   | 36      | 19      | 1.89 (1.87 to 1.95)  | 4     |
+  | Requests for a 19-camera wall, slow   | 37      | 19      | 1.95 (1.95 to 1.95)  | 3     |
+  | Wall page 1, fast                     | 942 ms  | 412 ms  | 2.29 (0.55 to 15.74) | 4     |
+  | Wall page 1, slow                     | 1387 ms | 858 ms  | 1.62 (0.60 to 4.02)  | 3     |
+  | All 19 cameras, fast                  | 6244 ms | 2804 ms | 2.23 (0.20 to 56.95) | 4     |
+  | All 19 cameras, slow                  | 7187 ms | 5694 ms | 1.26 (0.68 to 3.56)  | 3     |
+  | Wall Live, first frame, fast          | 883 ms  | 1108 ms | 0.80 (0.39 to 1.46)  | 4     |
+  | Wall Live, first frame, slow          | 1400 ms | 1415 ms | 0.99 (0.63 to 1.68)  | 3     |
+  | List camera, first live picture, fast | 607 ms  | 482 ms  | 1.26 (0.38 to 3.82)  | 4     |
+  | List camera, first live picture, slow | 2051 ms | 1214 ms | 1.69 (0.04 to 109.7) | 3     |
+
+- The shared frame: in fast pairs 2 and 4 the new build ran within 60 s of its last run. Page 1 took 173 and 162 ms, and all 19 cameras 384 and 948 ms, with no request to the city. In pairs 1 and 3, with no shared frame, page 1 took 777 and 650 ms against 876 and 822 ms.
+- Wall Live looked slower on the fast link, so a second series timed only that tap, 5 pairs, with every player request logged. First frame: 1098, 500, 500, 1332, 533 ms before, and 767, 516, 517, 1183, 598 ms after. The playlist is asked for 65 to 73 ms after the press, against 153 to 169 ms. Each run fetched one playlist and one segment before the first frame, in both builds. The spread is the city's playlist answer, 240 to 940 ms.
+- Each slice was also timed alone, in its own worktree, before the merge. Per capture, old and new interleaved over 8 cameras and 4 rounds: 707 to 612 ms on the plain link, paired -4 ms; 756 to 740 ms throttled, paired -127 ms. Player, 4 rounds against `f90909b`: list first frame 615 to 409 ms fast, 1.54x (CI 1.29 to 1.85); list live picture 1138 to 710 ms slow, 1.57x (CI 1.38 to 1.80). The player made 12 requests in the first 10 s in every arm, and no segment was fetched twice.
+- JS before the first paint: 119.1 kB to 123.4 kB gzip against `5f2dfed`, which also lacks the brand step's icons. The wall chunk went from 8.4 kB to 5.7 kB, and the player chunk from 1.6 kB to 3.2 kB.
+- Rejected:
+  - capturing page 1 when a route appears, before any tap. It asked the city for cameras nobody chose to see.
+  - starting the player's requests on a touch press. A scroll starts with a touch press.
+  - cancelling the captures in flight when the player opens. Each cancelled capture had already cost a playlist, about 3 more playlist requests per Live opened over a busy wall.
+  - starting the player nearer to live, one segment behind the newest or at the newest. Both stalled: up to 26.2 s on the slow link, and 2 or 3 stalls per run at the newest segment.
+  - hls.js `enableWorker: false`: list first frame 439 to 390 ms fast, but 1296 to 1380 ms slow.
+  - a reused `VideoDecoder` and `OffscreenCanvas`: decode and JPEG cost 6.5 ms per capture, and neither changed it.
+- Bugs found on the way, each with a test or an e2e check: a stream that stayed stuck in workerd after the request that started its capture was cancelled; a cut-off keyframe answered as 200; a device clock 16 minutes off made every new frame stale.
+- Rungs on `1c91956`: `scripts/verify.sh` green, 130 pass. `scripts/score --no-gate`: R1 1881/1881, R2 18/22, R3 6/6. `bun run e2e` 8 ok, `bun run e2e:wall` 49 ok, `bun run e2e:places` 10 ok, with `bun run dev` from this tree.
+- Not verified: the deployed Worker and its `caches.default`, the relay with `Range`, Safari and iOS, a real phone and real touch, and hls.js retrying after an early first segment fails.
+
 ### 2026-11-30 every stage a person waits on, measured and pushed
 
 - Commits `707926e` (page), `09b7915` (api), `8b5ba25` (player), `7e7c736` (search), against `7715a35`.
