@@ -13,7 +13,7 @@ export const Camera = Schema.Struct({
 });
 export type Camera = typeof Camera.Type;
 
-export const PlaceSource = Schema.Literals(["gps", "search", "map"]);
+export const PlaceSource = Schema.Literals(["gps", "search", "map", "gmaps"]);
 
 export const Place = Schema.Struct({
   label: Schema.String,

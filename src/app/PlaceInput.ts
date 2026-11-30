@@ -6,6 +6,12 @@ import { AsyncResult } from "effect/reactivity";
 import { Place } from "../domain/types";
 import { PlaceField } from "../flow/route-flow";
 import {
+  type MapsPaste,
+  mapsPlace,
+  mapsSearchUrl,
+  readMapsPaste,
+} from "../gmaps/gmaps-link";
+import {
   PlacesState,
   placeSuggestions,
   QUICK_NAMES,
@@ -21,6 +27,20 @@ const SEARCH_KEYS = new Set(["Escape", "Enter"]);
 
 const SearchInput = Html.ref("SearchInput", "input");
 
+export const LinkStatus = Schema.Literals(["idle", "reading", "failed"]);
+export type LinkStatus = typeof LinkStatus.Type;
+
+const NOT_A_MAPS_LINK =
+  "That is not a Google Maps link. In Google Maps, tap Share, then Copy link.";
+const NO_CLIPBOARD =
+  "Could not read the clipboard. Paste the link into the search box instead.";
+const LINK_NOTE: Record<LinkStatus, string> = {
+  idle: "",
+  reading: "Reading the Google Maps link…",
+  failed:
+    "Could not read that link. In Google Maps, press and hold the place, copy its coordinates and paste them here, or pick on the map.",
+};
+
 export const PlaceInputProps = Schema.Struct({
   field: PlaceField,
   title: Schema.String,
@@ -29,6 +49,7 @@ export const PlaceInputProps = Schema.Struct({
   picking: Schema.Boolean,
   withLocate: Schema.Boolean,
   places: PlacesState,
+  link: LinkStatus,
 });
 
 export const PlaceInputModel = Schema.Struct({
@@ -37,6 +58,8 @@ export const PlaceInputModel = Schema.Struct({
   focused: Schema.Boolean,
   saving: Schema.Boolean,
   name: Schema.String,
+  awayFrom: Schema.NullOr(Schema.String),
+  pasteError: Schema.String,
 });
 
 export const PlaceInputMessage = UiSchema.TaggedEnum({
@@ -55,6 +78,12 @@ export const PlaceInputMessage = UiSchema.TaggedEnum({
   UpdatedName: { value: Schema.String },
   SubmittedSaveForm: {},
   ClickedCancelSave: {},
+  ClickedOpenMaps: {},
+  ClickedDismissMaps: {},
+  ClickedPasteLink: {},
+  PastedClipboard: { text: Schema.String },
+  FailedPasteClipboard: {},
+  ClickedPasted: {},
 });
 
 export const PlaceInputEvents = UiSchema.TaggedEnum({
@@ -64,6 +93,7 @@ export const PlaceInputEvents = UiSchema.TaggedEnum({
   CancelledPick: {},
   RequestedLocate: {},
   Saved: { name: Schema.String, place: Place },
+  RequestedLink: { url: Schema.String },
 });
 
 const Msg = PlaceInputMessage;
@@ -72,6 +102,27 @@ const Events = PlaceInputEvents;
 const blurSearch = HtmlCommand.Blur.make({ ref: SearchInput }).pipe(
   Command.asNoop,
 );
+
+const focusSearch = HtmlCommand.Focus.make({ ref: SearchInput }).pipe(
+  Command.asNoop,
+);
+
+const ReadClipboard = Command.make("ReadClipboard", { args: {} }, () =>
+  Effect.tryPromise(() => navigator.clipboard.readText()).pipe(
+    Effect.map((text) => Msg.PastedClipboard({ text })),
+    Effect.catch(() => Effect.succeed(Msg.FailedPasteClipboard())),
+  ),
+);
+
+function pasted(paste: MapsPaste) {
+  return paste.kind === "point"
+    ? Events.Chose({ place: mapsPlace(paste.position, paste.name) })
+    : Events.RequestedLink({ url: paste.url });
+}
+
+function placeKey(place: Place | null) {
+  return place ? `${place.position.lat},${place.position.lng}` : "";
+}
 
 const PlaceInputDef = Html.component({
   name: "PlaceInput",
@@ -83,21 +134,29 @@ const PlaceInputDef = Html.component({
     results: {
       query: SearchPlaces,
       args: ({ model }) =>
-        model.query.length >= MIN_SEARCH_LENGTH
+        model.query.length >= MIN_SEARCH_LENGTH &&
+        readMapsPaste(model.query) === null
           ? { text: model.query }
           : undefined,
     },
     label: {
       query: GetPointLabel,
       args: ({ props }) =>
-        props.place && props.place.source !== "search"
+        props.place &&
+        props.place.source !== "search" &&
+        props.place.source !== "gmaps"
           ? { lat: props.place.position.lat, lng: props.place.position.lng }
           : undefined,
     },
   },
 });
 
-const SOURCE_NOTE = { gps: "My location", map: "Picked on map", search: null };
+const SOURCE_NOTE = {
+  gps: "My location",
+  map: "Picked on map",
+  search: null,
+  gmaps: "From Google Maps",
+};
 
 function savedAs(place: Place | null, name: string) {
   const trimmed = name.trim();
@@ -111,6 +170,8 @@ export const PlaceInput = PlaceInputDef.make({
     focused: false,
     saving: false,
     name: "",
+    awayFrom: null,
+    pasteError: "",
   }),
   update: {
     UpdatedSearch: ($, { value }) => $.evolve({ text: value }),
@@ -145,6 +206,28 @@ export const PlaceInput = PlaceInputDef.make({
         : $.model;
     },
     ClickedCancelSave: ($) => $.evolve({ saving: false }),
+    ClickedOpenMaps: ($) =>
+      $.evolve({ awayFrom: placeKey($.props.place), pasteError: "" }),
+    ClickedDismissMaps: ($) => $.evolve({ awayFrom: null, pasteError: "" }),
+    ClickedPasteLink: ($) => $.run(ReadClipboard.make({})),
+    PastedClipboard: ($, { text }) => {
+      const paste = readMapsPaste(text);
+      return paste
+        ? $.evolve({ text: "", query: "", awayFrom: null, pasteError: "" })
+            .run(blurSearch)
+            .emit(pasted(paste))
+        : $.evolve({ pasteError: NOT_A_MAPS_LINK });
+    },
+    FailedPasteClipboard: ($) =>
+      $.evolve({ pasteError: NO_CLIPBOARD }).run(focusSearch),
+    ClickedPasted: ($) => {
+      const paste = readMapsPaste($.model.text);
+      return paste
+        ? $.evolve({ text: "", query: "", awayFrom: null, pasteError: "" })
+            .run(blurSearch)
+            .emit(pasted(paste))
+        : $.model;
+    },
   },
   subscriptions: ({ model }) => [
     model.text.trim() !== model.query &&
@@ -164,8 +247,12 @@ export const PlaceInput = PlaceInputDef.make({
       ? placeSuggestions(places, model.text)
       : [];
     const trimmed = model.text.trim();
+    const paste = readMapsPaste(model.text);
     const showResults =
-      trimmed.length >= MIN_SEARCH_LENGTH && model.query === trimmed;
+      paste === null &&
+      trimmed.length >= MIN_SEARCH_LENGTH &&
+      model.query === trimmed;
+    const away = model.awayFrom !== null && model.awayFrom === placeKey(place);
     const results = h.queries.results;
     const found = AsyncResult.isSuccess(results) ? results.value : undefined;
     const described = h.queries.label;
@@ -311,6 +398,45 @@ export const PlaceInput = PlaceInputDef.make({
           h.p
             .class("text-sm text-blue-700")
             .children(`Click the map to set the ${field}.`),
+        h.props.link !== "idle" &&
+          h.p
+            .attr("role", "status")
+            .class(
+              h.props.link === "failed"
+                ? "text-sm text-red-600"
+                : "text-sm text-slate-600",
+            )
+            .children(LINK_NOTE[h.props.link]),
+        away &&
+          h.div
+            .class(
+              "space-y-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-slate-800",
+            )
+            .attr("data-testid", "maps-return")
+            .children(
+              h.p.children(
+                "In Google Maps, open the place, tap Share, then Copy link. Come back and paste it here.",
+              ),
+              model.pasteError !== "" &&
+                h.p
+                  .attr("role", "alert")
+                  .class("text-red-700")
+                  .children(model.pasteError),
+              h.div
+                .class("flex gap-2")
+                .children(
+                  h.button
+                    .attr("type", "button")
+                    .class("btn min-h-11 px-3 text-sm")
+                    .on("click", Msg.ClickedPasteLink())
+                    .children("Paste link"),
+                  h.button
+                    .attr("type", "button")
+                    .class("btn min-h-11 px-3 text-sm")
+                    .on("click", Msg.ClickedDismissMaps())
+                    .children("Not now"),
+                ),
+            ),
         h.div.class("relative").children(
           h.input
             .ref(SearchInput)
@@ -329,7 +455,7 @@ export const PlaceInput = PlaceInputDef.make({
             .on("keydown", ({ key }) =>
               SEARCH_KEYS.has(key) ? Msg.PressedSearchKey({ key }) : undefined,
             ),
-          (suggestions.length > 0 || showResults) &&
+          (suggestions.length > 0 || showResults || paste !== null) &&
             h.div
               .class(
                 "absolute inset-x-0 top-full z-[1000] mt-1 overflow-hidden rounded-md border border-slate-200 bg-white shadow-lg",
@@ -389,6 +515,30 @@ export const PlaceInput = PlaceInputDef.make({
                           ),
                       ),
                     ),
+                paste !== null &&
+                  h.button
+                    .attr("type", "button")
+                    .class(
+                      "flex min-h-11 w-full flex-col justify-center px-3 py-2 text-left text-sm hover:bg-slate-100",
+                    )
+                    .on("click", Msg.ClickedPasted())
+                    .children(
+                      h.span
+                        .class("font-medium text-blue-700")
+                        .children(
+                          paste.kind === "link" || paste.name !== null
+                            ? "Use this Google Maps place"
+                            : "Use these coordinates",
+                        ),
+                      h.span
+                        .class("truncate text-xs text-slate-600")
+                        .children(
+                          paste.kind === "link"
+                            ? paste.url
+                            : (paste.name ??
+                                `${paste.position.lat}, ${paste.position.lng}`),
+                        ),
+                    ),
                 showResults &&
                   results.waiting &&
                   h.p
@@ -428,6 +578,21 @@ export const PlaceInput = PlaceInputDef.make({
                               .children(result.label),
                           ),
                       ),
+                    ),
+                showResults &&
+                  h.a
+                    .attrs({
+                      href: mapsSearchUrl(trimmed),
+                      target: "_blank",
+                      rel: "noopener",
+                    })
+                    .class(
+                      "flex min-h-11 items-center justify-between gap-2 border-t border-slate-200 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-slate-100",
+                    )
+                    .on("click", Msg.ClickedOpenMaps())
+                    .children(
+                      "Can't find it? Search in Google Maps",
+                      h.span.attr("aria-hidden", "true").children("↗"),
                     ),
               ),
         ),

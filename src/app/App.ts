@@ -25,6 +25,13 @@ import {
   transition,
 } from "../flow/route-flow";
 import {
+  mapsDirectionsUrl,
+  mapsPlace,
+  readMapsPaste,
+  sharedText,
+  withoutShared,
+} from "../gmaps/gmaps-link";
+import {
   forgetTrip,
   parsePlaces,
   PLACES_KEY,
@@ -42,10 +49,11 @@ import {
 import { GetCameras } from "../queries/GetCameras";
 import { GetPointLabel } from "../queries/GetPointLabel";
 import { GetRoute } from "../queries/GetRoute";
+import { ResolveMapsLink } from "../queries/ResolveMapsLink";
 import { SearchPlaces } from "../queries/SearchPlaces";
 import { DrawMap, MapReport } from "./DrawMap";
 import { BUFFER_OPTIONS_M, BufferM, formatKm } from "./format";
-import { PlaceInput } from "./PlaceInput";
+import { type LinkStatus, PlaceInput } from "./PlaceInput";
 
 const loadCameraWall = () => import("./CameraWall");
 const loadCameraPlayer = () => import("./CameraPlayer");
@@ -80,6 +88,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   CancelledPickPlaceInput: {},
   RequestedLocatePlaceInput: {},
   SavedPlaceInput: { name: Schema.String, place: Place },
+  RequestedLinkPlaceInput: { field: PlaceField, url: Schema.String },
+  ChangedLinkResult: { place: Schema.NullOr(Place), failed: Schema.Boolean },
   ChangedBuffer: { value: Schema.String },
   ClickedCamera: { camera: Camera },
   ClickedWatchAll: {},
@@ -101,6 +111,10 @@ export const AppModel = Schema.Struct({
   managing: Schema.Boolean,
   drafts: Schema.Record(Schema.String, Schema.String),
   mapLoaded: Schema.Boolean,
+  incomingLink: Schema.NullOr(
+    Schema.Struct({ field: PlaceField, url: Schema.String }),
+  ),
+  unreadableLink: Schema.NullOr(PlaceField),
 });
 type AppModel = typeof AppModel.Type;
 
@@ -170,6 +184,16 @@ const StorePlaces = Command.make(
   { args: { places: PlacesState } },
   ({ places }) =>
     Effect.sync(() => writePlaces(places)).pipe(Effect.as(Component.noop)),
+);
+
+const ForgetSharedLink = Command.make("ForgetSharedLink", { args: {} }, () =>
+  Effect.sync(() =>
+    window.history.replaceState(
+      window.history.state,
+      "",
+      withoutShared(window.location.href),
+    ),
+  ).pipe(Effect.as(Component.noop)),
 );
 
 const watchStoredPlaces = Subscription.make(
@@ -244,6 +268,16 @@ const AppDef = Html.component({
       onChange: (result) =>
         Msg.ChangedRouteResult({ found: AsyncResult.isSuccess(result) }),
     },
+    link: {
+      query: ResolveMapsLink,
+      args: ({ model }) =>
+        model.incomingLink ? { url: model.incomingLink.url } : undefined,
+      onChange: (result) =>
+        Msg.ChangedLinkResult({
+          place: AsyncResult.isSuccess(result) ? result.value : null,
+          failed: AsyncResult.isFailure(result),
+        }),
+    },
   },
 });
 
@@ -267,6 +301,15 @@ function originStatus(flow: RouteFlow) {
     default:
       return "Not set";
   }
+}
+
+function placeAt(flow: RouteFlow, field: PlaceField) {
+  return field === "origin" ? originPlace(flow.origin) : flow.destination;
+}
+
+function linkStatus(model: AppModel, field: PlaceField): LinkStatus {
+  if (model.incomingLink?.field === field) return "reading";
+  return model.unreadableLink === field ? "failed" : "idle";
 }
 
 type H = Html.H<AppMessage>;
@@ -506,19 +549,40 @@ const fromMap = (report: MapReport): AppMessage =>
 export const AppNoDeps = AppDef.make({
   init: ($) => {
     const { flow, locate } = startFlow();
+    const shared = readMapsPaste(sharedText(window.location.search));
     return $.set({
-      flow,
+      flow:
+        shared?.kind === "point"
+          ? transition(flow, {
+              type: "PLACE_CHOSEN",
+              field: "destination",
+              place: mapsPlace(shared.position, shared.name),
+            }).flow
+          : flow,
       bufferM: 100,
       places: readPlaces(),
       managing: false,
       drafts: {},
       mapLoaded: false,
-    }).run(...locating(locate));
+      incomingLink:
+        shared?.kind === "link"
+          ? { field: "destination", url: shared.url }
+          : null,
+      unreadableLink: null,
+    }).run(...locating(locate), ...(shared ? [ForgetSharedLink.make({})] : []));
   },
   update: ($, message) => {
     const send = (event: RouteFlowEvent) => {
       const next = transition($.model.flow, event);
-      return $.evolve({ flow: next.flow }).run(...locating(next.locate));
+      const unreadable = $.model.unreadableLink;
+      return $.evolve({
+        flow: next.flow,
+        unreadableLink:
+          unreadable !== null &&
+          placeAt(next.flow, unreadable) === placeAt($.model.flow, unreadable)
+            ? unreadable
+            : null,
+      }).run(...locating(next.locate));
     };
     const changePlaces = (
       places: PlacesState,
@@ -572,6 +636,24 @@ export const AppNoDeps = AppDef.make({
         changePlaces(
           savePlace($.model.places, name, place, crypto.randomUUID()),
         ),
+      RequestedLinkPlaceInput: ({ field, url }) =>
+        $.evolve({ incomingLink: { field, url }, unreadableLink: null }),
+      ChangedLinkResult: ({ place, failed }) => {
+        const incoming = $.model.incomingLink;
+        if (incoming === null) return $.model;
+        if (place)
+          return $.evolve({
+            flow: transition($.model.flow, {
+              type: "PLACE_CHOSEN",
+              field: incoming.field,
+              place,
+            }).flow,
+            incomingLink: null,
+          });
+        return failed
+          ? $.evolve({ incomingLink: null, unreadableLink: incoming.field })
+          : $.model;
+      },
       ChangedBuffer: ({ value }) => {
         const bufferM = BUFFER_OPTIONS_M.find((m) => String(m) === value);
         return bufferM === undefined ? $.model : $.evolve({ bufferM });
@@ -637,6 +719,7 @@ export const AppNoDeps = AppDef.make({
               picking: flow.mapPick === "origin",
               withLocate: true,
               places,
+              link: linkStatus(model, "origin"),
             },
             onEmit: placeInputEvents("origin"),
           }),
@@ -650,6 +733,7 @@ export const AppNoDeps = AppDef.make({
               picking: flow.mapPick === "destination",
               withLocate: false,
               places,
+              link: linkStatus(model, "destination"),
             },
             onEmit: placeInputEvents("destination"),
           }),
@@ -684,6 +768,29 @@ export const AppNoDeps = AppDef.make({
                         .class("font-semibold")
                         .children(`${Math.round(route.durationS / 60)} min`),
                       " by car",
+                    ),
+                route &&
+                  h.a
+                    .attrs({
+                      href: mapsDirectionsUrl(
+                        origin.source === "gps" ? null : origin.position,
+                        destination.position,
+                      ),
+                      target: "_blank",
+                      rel: "noopener",
+                    })
+                    .class(
+                      "mt-3 flex min-h-11 items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2 font-semibold text-slate-800 hover:bg-slate-50",
+                    )
+                    .children(
+                      "Navigate in Google Maps",
+                      h.span.attr("aria-hidden", "true").children("↗"),
+                    ),
+                route &&
+                  h.p
+                    .class("mt-2 text-xs text-slate-500")
+                    .children(
+                      "Google Maps may pick a different road than the one shown here.",
                     ),
               ),
           route &&
@@ -762,6 +869,8 @@ function placeInputEvents(field: PlaceField) {
     RequestedLocate: () => Msg.RequestedLocatePlaceInput(),
     Saved: ({ name, place }: { name: string; place: Place }) =>
       Msg.SavedPlaceInput({ name, place }),
+    RequestedLink: ({ url }: { url: string }) =>
+      Msg.RequestedLinkPlaceInput({ field, url }),
   };
 }
 
@@ -781,6 +890,7 @@ export const QueryLayer = Layer.mergeAll(
   GetRoute.layer,
   SearchPlaces.layer,
   GetPointLabel.layer,
+  ResolveMapsLink.layer,
 );
 
 export const App = AppNoDeps.pipe(Component.provide(QueryLayer));

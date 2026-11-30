@@ -1,0 +1,37 @@
+{
+  "recorded": "2026-11-30",
+  "redirects": {
+    "https://maps.app.goo.gl/iccVtVr1oDMCpvWU9?g_st=ic": "https://maps.google.com?q=Boca+do+Inferno,+Av.+Rei+Humberto+II+de+It%C3%A1lia+642,+2750-642+Cascais,+%D0%9F%D0%BE%D1%80%D1%82%D1%83%D0%B3%D0%B0%D0%BB%D0%B8%D1%8F&ftid=0xd1ec4208881a141:0x1a9184730531673b&entry=gps&lucs=,94216395,94210594,47071704,47069508,94203013,47084304,94208458,94208447&g_ep=CAISDTYuMTExLjIuNTQ1MjAYACCenQoqSCw5NDIxNjM5NSw5NDIxMDU5NCw0NzA3MTcwNCw0NzA2OTUwOCw5NDIwMzAxMyw0NzA4NDMwNCw5NDIwODQ1OCw5NDIwODQ0N0ICUlU%3D&g_st=ic"
+  },
+  "previews": {
+    "https://www.google.com/maps/preview/place?authuser=0&hl=id&gl=id&pb=!1m2!1s0xd1ec4208881a141%3A0x1a9184730531673b!2sx": ")]}'\n[null,null,null,null,[[3114.1536901202544,-9.4306866,38.69131169999999]],null,[null,null,null,null,null,null,null,null,null,[null,null,38.6913117,-9.4306866],\"0xd1ec4208881a141:0x1a9184730531673b\",\"Boca do Inferno - Devil’s Mouth\",null,null,null,null,null,null,\"Boca do Inferno - Devil’s Mouth, Av. Rei Humberto II de Itália 642, 2750-642 Cascais, Portugal\"]]",
+    "https://www.google.com/maps/preview/place?authuser=0&hl=id&gl=id&pb=!1m2!1s0x2dd6283c23033f7b%3A0x87ddccf5aaaf9314!2sx": ")]}'\n[null,null,null,null,[[3951.2072891391445,112.6370561,-7.977502999999999]],null,[null,null,null,null,null,null,null,null,null,[null,null,-7.977503,112.6370561],\"0x2dd6283c23033f7b:0x87ddccf5aaaf9314\",\"Stasiun Malang\",null,null,null,null,null,null,\"Stasiun Malang, Jl. Trunojoyo No.10, Kiduldalem, Kec. Klojen, Kota Malang, Jawa Timur 65111\"]]"
+  },
+  "links": [
+    {
+      "name": "share link from the Google Maps app",
+      "input": "https://maps.app.goo.gl/iccVtVr1oDMCpvWU9?g_st=ic",
+      "place": {
+        "label": "Boca do Inferno - Devil’s Mouth, Av. Rei Humberto II de Itália 642, 2750-642 Cascais, Portugal",
+        "position": {
+          "lat": 38.6913117,
+          "lng": -9.4306866
+        },
+        "source": "gmaps"
+      }
+    },
+    {
+      "name": "place link with a feature id and no coordinates",
+      "input": "https://www.google.com/maps/place/Stasiun+Malang/data=!4m2!3m1!1s0x2dd6283c23033f7b:0x87ddccf5aaaf9314",
+      "place": {
+        "label": "Stasiun Malang, Jl. Trunojoyo No.10, Kiduldalem, Kec. Klojen",
+        "position": {
+          "lat": -7.977503,
+          "lng": 112.6370561
+        },
+        "source": "gmaps"
+      }
+    }
+  ],
+  "note": "Answers Google gave on the recorded date. Each preview keeps only the fields the app reads, at the positions Google sent them."
+}

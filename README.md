@@ -50,6 +50,14 @@ Photos stay in your browser's IndexedDB, so the wall shows them again at once af
 
 The app keeps your last eight trips under **Your trips**. You can save a place as Home, Work, School or a name of your own. Trips and saved places stay in your browser's `localStorage`.
 
+When search misses a place, use Google Maps to find it:
+
+1. Select **Can't find it? Search in Google Maps** at the end of the results. Google Maps opens with what you typed.
+2. In Google Maps, open the place, tap **Share**, then **Copy link**.
+3. Come back and select **Paste link**. The place is set, with the note **From Google Maps**.
+
+You can also paste a Google Maps link, or coordinates such as `-7.96662, 112.63263`, into either search box. On Android, install the app from the browser menu, and it appears in the Google Maps share sheet. A share sets the destination. **Navigate in Google Maps** under the route summary hands the trip to Google Maps for turn-by-turn directions.
+
 `bun run e2e` drives the same trip in Chrome. Here is its output on 30 November 2026, with the screenshot lines and the player's details cut:
 
 ```text
@@ -83,6 +91,8 @@ Know these limits before you rely on the app:
 - many cameras are offline at any given time. That is on the city's side.
 - OSRM (`router.project-osrm.org`) and Nominatim (`nominatim.openstreetmap.org`) are public demo servers with rate limits. Search waits for a 450 ms pause in your typing, because Nominatim allows one request a second. Press Enter to search at once.
 - search can put the wrong place first. For "Stasiun Malang", the first result is Jalan Stasiun Blimbing, about 4 km from the station.
+- a short Google Maps link holds no coordinates. The server follows it, on Google Maps hosts only, and asks an undocumented Google address for the place. If Google changes that address, a short link stops working. Coordinates pasted from Google Maps always work.
+- Google Maps may route **Navigate in Google Maps** along a different road than the one the cameras were chosen for.
 - cameras are matched by position, not by your direction of travel. A camera named "Arah Barat" (facing west) stays on the list for a road that runs north.
 - the server keeps the camera list for 10 minutes and the city session for 50 minutes, in memory. Your browser keeps the camera list for 10 minutes, and uses it for up to a day while it fetches a new one. It keeps routes, searches and map labels for a day.
 
@@ -186,16 +196,17 @@ To check that your machine can reach the city, open <http://localhost:1337/api/c
 | `src/domain`     | `camerasAlongRoute`, which keeps the cameras near the route and orders them from the start                |
 | `src/flow`       | The route flow: a tagged-union state and the events that move it                                          |
 | `src/places`     | Recent trips and saved places, in `localStorage`                                                          |
-| `src/server`     | The city session, the camera list, the stream proxy, and OSRM and Nominatim calls                         |
+| `src/gmaps`      | Reads a pasted or shared Google Maps link or coordinates, and builds the links out to Google Maps         |
+| `src/server`     | The city session, the camera list, the stream proxy, OSRM, Nominatim and the Google Maps link reader      |
 | `src/app`        | The Effect UI screens: home, the map mount, the camera list, the live player and the wall                 |
-| `src/queries`    | The Effect UI queries for cameras, routes, place search and point labels                                  |
+| `src/queries`    | The Effect UI queries for cameras, routes, place search, point labels and Google Maps links               |
 | `src/api`        | The HttpApi contract the Worker serves and the browser calls                                              |
 | `src/client`     | The browser's `fetch` client for that contract                                                            |
 | `src/worker`     | The Worker for `/api/*`, with `GET /api/cameras` and the stream proxy `GET /api/stream/{file}`            |
 | `src/components` | The wall's photo queue, frame capture, keyframe reader and frame store                                    |
 | `relay`          | The relay for a deployed Worker                                                                           |
 | `scripts`        | The e2e scripts, the gate, the relay installer, and the meter in `scripts/frontier`                       |
-| `testdata`       | Recorded routes, place searches, cameras, screen states and segment heads that the score and tests replay |
+| `testdata`       | Recorded routes, place searches, cameras, states, segment heads and Maps links the score and tests replay |
 | `video`          | The Remotion project for `bun run demo:record`                                                            |
 | `docs`           | [DEVIATIONS.md](docs/DEVIATIONS.md): where this stack departs from the owner's standards, and why         |
 

@@ -12,6 +12,7 @@ import {
   NoDrivingRoute,
   searchPlaces,
 } from "../server/geo";
+import { placeFromMapsLink } from "../server/gmaps";
 import { streamFile } from "../server/stream";
 
 const message = (error: unknown) =>
@@ -58,7 +59,10 @@ const GeoLive = HttpApiBuilder.group(PantauApi, "geo", (handlers) =>
       }),
     )
     .handle("places", ({ query }) => upstream(() => searchPlaces(query.text)))
-    .handle("pointLabel", ({ query }) => upstream(() => describePoint(query))),
+    .handle("pointLabel", ({ query }) => upstream(() => describePoint(query)))
+    .handle("mapsPlace", ({ query }) =>
+      upstream(() => placeFromMapsLink(query.url)),
+    ),
 );
 
 const ApiLive = HttpApiBuilder.layer(PantauApi).pipe(

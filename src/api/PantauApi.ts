@@ -8,7 +8,9 @@ import {
 import {
   API,
   Cameras,
+  MapsLinkQuery,
   NoRoute,
+  Place,
   Places,
   PlacesQuery,
   PointLabel,
@@ -53,6 +55,13 @@ export const PantauApi = HttpApi.make("pantaujalur").add(
       HttpApiEndpoint.get("pointLabel", API.pointLabel, {
         query: PointQuery,
         success: PointLabel,
+        error: Unavailable,
+      }),
+    )
+    .add(
+      HttpApiEndpoint.get("mapsPlace", API.mapsPlace, {
+        query: MapsLinkQuery,
+        success: Place,
         error: Unavailable,
       }),
     ),

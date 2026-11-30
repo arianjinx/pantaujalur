@@ -22,12 +22,16 @@ export const PlacesQuery = Schema.Struct({
   text: Schema.Trim.check(Schema.isMinLength(2), Schema.isMaxLength(200)),
 });
 
+export const MapsLinkQuery = Schema.Struct({
+  url: Schema.Trim.check(Schema.isMinLength(8), Schema.isMaxLength(2000)),
+});
+
 export const StreamParams = Schema.Struct({ file: Schema.String });
 
 export const Cameras = Schema.Array(Camera);
 export const Places = Schema.Array(Place);
 export const PointLabel = Schema.NullOr(Schema.String);
-export { Route };
+export { Place, Route };
 
 export class Unavailable extends Schema.TaggedError<Unavailable>()(
   "Unavailable",
@@ -46,6 +50,7 @@ export const API = {
   route: "/api/route",
   places: "/api/places",
   pointLabel: "/api/point-label",
+  mapsPlace: "/api/maps-place",
   stream: "/api/stream",
 } as const;
 
