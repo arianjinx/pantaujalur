@@ -11,53 +11,14 @@ import {
 } from "effect";
 
 import type {
-  Snapshot,
   SnapshotDemand,
   SnapshotQueue,
-  Snapshots,
 } from "../components/snapshotQueue";
 import type { Camera } from "../domain/types";
-import { currentPageSize } from "./wallLayout";
-
-export const TileFrame = Schema.Struct({
-  url: Schema.String,
-  capturedAt: Schema.Number,
-  endedAt: Schema.NullOr(Schema.Number),
-});
-export type TileFrame = typeof TileFrame.Type;
-
-export const TileSnapshot = Schema.Struct({
-  kind: Schema.Literals(["pending", "capturing", "captured", "offline"]),
-  frame: Schema.NullOr(TileFrame),
-});
-export type TileSnapshot = typeof TileSnapshot.Type;
-
-export const TileSnapshots = Schema.Record(Schema.String, TileSnapshot);
-export type TileSnapshots = typeof TileSnapshots.Type;
-
-function tile(snapshot: Snapshot): TileSnapshot {
-  const frame =
-    snapshot.kind === "captured" ? snapshot.frame : snapshot.previous;
-  return {
-    kind: snapshot.kind,
-    frame: frame
-      ? {
-          url: frame.url,
-          capturedAt: frame.capturedAt.getTime(),
-          endedAt: frame.endedAt?.getTime() ?? null,
-        }
-      : null,
-  };
-}
-
-export function tiles(snapshots: Snapshots): TileSnapshots {
-  return Object.fromEntries(
-    [...snapshots].map(([id, snapshot]) => [id, tile(snapshot)]),
-  );
-}
 
 type Held = {
   key: string;
+  ids: readonly string[];
   holders: number;
   scope: Scope.Closeable;
   ready: Deferred.Deferred<SnapshotQueue>;
@@ -67,20 +28,22 @@ type Held = {
 const NOTHING: SnapshotDemand = { kind: "none" };
 const EVERYTHING: SnapshotDemand = { kind: "all" };
 
-const keyOf = (cameras: readonly Camera[]) =>
+export const keyOf = (cameras: readonly Camera[]) =>
   cameras.map((camera) => camera.id).join(",");
+
+const INTENT_LASTS_MS = 500;
 
 const loadOpener = () => import("./openSnapshotQueue");
 
 function makeCaptures(layerScope: Scope.Scope) {
   let held: Held | null = null;
   let priority: readonly string[] | null = null;
-  let prewarm: SnapshotDemand = NOTHING;
+  let intent = 0;
   let walls = 0;
   let players = 0;
 
   const effective = (): SnapshotDemand =>
-    players > 0 ? NOTHING : walls > 0 ? EVERYTHING : prewarm;
+    players > 0 ? NOTHING : walls > 0 || intent > 0 ? EVERYTHING : NOTHING;
 
   const queue = () => held?.queue ?? null;
 
@@ -116,6 +79,7 @@ function makeCaptures(layerScope: Scope.Scope) {
         const old = held;
         const fresh: Held = {
           key,
+          ids: cameras.map((camera) => camera.id),
           holders: 1,
           scope: Scope.makeUnsafe(),
           ready: Deferred.makeUnsafe<SnapshotQueue>(),
@@ -167,13 +131,31 @@ function makeCaptures(layerScope: Scope.Scope) {
         priority = order;
         return queue()?.prioritize(order) ?? Effect.void;
       }),
-    prewarm: (ids: readonly string[] | null) =>
-      Effect.suspend(() => {
-        prewarm = ids ? { kind: "ids", ids } : NOTHING;
-        return apply;
-      }),
+    intend: Effect.suspend(() => {
+      if (walls > 0) return Effect.void;
+      const mine = ++intent;
+      const expire = Effect.sleep(INTENT_LASTS_MS).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            if (intent !== mine) return Effect.void;
+            intent = 0;
+            return apply;
+          }),
+        ),
+      );
+      const current = queue();
+      priority = held ? held.ids : priority;
+      return (
+        current && held ? current.prioritize(held.ids) : Effect.void
+      ).pipe(
+        Effect.andThen(apply),
+        Effect.andThen(Effect.forkIn(expire, layerScope)),
+        Effect.asVoid,
+      );
+    }),
     wallOpen: counted((delta) => {
       walls += delta;
+      intent = 0;
     }),
     playerOpen: counted((delta) => {
       players += delta;
@@ -195,7 +177,7 @@ export class SnapshotCaptures extends Context.Service<
   );
 }
 
-const holding = (cameras: readonly Camera[]) =>
+export const holding = (cameras: readonly Camera[]) =>
   Effect.gen(function* () {
     const captures = yield* SnapshotCaptures;
     const key = keyOf(cameras);
@@ -203,13 +185,6 @@ const holding = (cameras: readonly Camera[]) =>
       captures.release(key),
     );
   });
-
-function prewarmAllowed() {
-  const connection = (
-    navigator as Navigator & { connection?: { saveData?: boolean } }
-  ).connection;
-  return connection?.saveData !== true && document.visibilityState !== "hidden";
-}
 
 export const holdSnapshots = (
   cameras: readonly Camera[],
@@ -219,16 +194,6 @@ export const holdSnapshots = (
     Stream.unwrap(
       Effect.gen(function* () {
         yield* whenIdle;
-        const captures = yield* SnapshotCaptures;
-        const pageSize = currentPageSize();
-        yield* Effect.acquireRelease(
-          captures.prewarm(
-            prewarmAllowed()
-              ? cameras.slice(0, pageSize).map((camera) => camera.id)
-              : null,
-          ),
-          () => captures.prewarm(null),
-        );
         yield* holding(cameras);
         return Stream.never;
       }),
@@ -246,73 +211,18 @@ export const pauseSnapshots = Subscription.make(
   ),
 );
 
-export const watchSnapshots = <Msg>(
-  cameras: readonly Camera[],
-  toMessage: (snapshots: TileSnapshots) => Msg,
-) =>
-  Subscription.make("snapshots", keyOf(cameras), () =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const captures = yield* SnapshotCaptures;
-        yield* captures.wallOpen;
-        const queue = yield* holding(cameras);
-        yield* queue.refreshStale;
-        return queue.changes.pipe(Stream.map((s) => toMessage(tiles(s))));
-      }),
-    ),
-  );
-
-export class RefreshSnapshot extends Command.Service<RefreshSnapshot>()(
-  "wall/RefreshSnapshot",
-  { args: { id: Schema.String }, success: Schema.Void },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const captures = yield* SnapshotCaptures;
-      return ({ id }) => captures.queue()?.refresh(id) ?? Effect.void;
-    }),
-  );
-}
-
-export class RefreshAllSnapshots extends Command.Service<RefreshAllSnapshots>()(
-  "wall/RefreshAllSnapshots",
+export class StartWallCaptures extends Command.Service<StartWallCaptures>()(
+  "wall/StartWallCaptures",
   { args: {}, success: Schema.Void },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const captures = yield* SnapshotCaptures;
-      return () => captures.queue()?.refreshAll ?? Effect.void;
+      return () => captures.intend;
     }),
   );
 }
 
-export class RefreshStaleSnapshots extends Command.Service<RefreshStaleSnapshots>()(
-  "wall/RefreshStaleSnapshots",
-  { args: {}, success: Schema.Void },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const captures = yield* SnapshotCaptures;
-      return () => captures.queue()?.refreshStale ?? Effect.void;
-    }),
-  );
-}
-
-export class PrioritizeSnapshots extends Command.Service<PrioritizeSnapshots>()(
-  "wall/PrioritizeSnapshots",
-  { args: { order: Schema.Array(Schema.String) }, success: Schema.Void },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const captures = yield* SnapshotCaptures;
-      return ({ order }) => captures.prioritize(order);
-    }),
-  );
-}
-
-export const SnapshotLayer = Layer.mergeAll(
-  RefreshSnapshot.layer,
-  RefreshAllSnapshots.layer,
-  RefreshStaleSnapshots.layer,
-  PrioritizeSnapshots.layer,
-).pipe(Layer.provideMerge(SnapshotCaptures.layer));
+export const SnapshotLayer = StartWallCaptures.layer.pipe(
+  Layer.provideMerge(SnapshotCaptures.layer),
+);

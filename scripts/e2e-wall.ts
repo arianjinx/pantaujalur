@@ -851,9 +851,7 @@ async function edgeCases(browser: Browser) {
   );
   const atClose = await readTiles(page);
   const finishing = new Set(
-    atClose
-      .filter((t) => t.snapshot === "capturing" || t.page === 0)
-      .map((t) => t.stream),
+    atClose.filter((t) => t.snapshot === "capturing").map((t) => t.stream),
   );
   await page.getByRole("button", { name: "Close" }).click();
   await wall.waitFor({ state: "detached" });
@@ -863,7 +861,7 @@ async function edgeCases(browser: Browser) {
   const beyond = afterClose.entries.filter((e) => !finishing.has(e.stream));
   check(
     beyond.length === 0,
-    `closing the wall mid-capture starts nothing beyond the captures in flight and page 1: ${afterClose.entries.length} stream requests in the 3 s after close, ${beyond.length} for other cameras`,
+    `closing the wall mid-capture starts nothing new, the captures in flight finish: ${afterClose.entries.length} stream requests in the 3 s after close, ${beyond.length} for other cameras`,
   );
 
   await page.route("**/api/stream/**", (route) =>
@@ -898,26 +896,6 @@ async function edgeCases(browser: Browser) {
   await context.close();
 }
 
-async function waitForQuiet(
-  page: Page,
-  streams: ReturnType<typeof watchStreams>,
-  quietMs: number,
-  limitMs: number,
-) {
-  const deadline = Date.now() + limitMs;
-  let seen = -1;
-  let quietSince = Date.now();
-  while (Date.now() < deadline) {
-    const { entries } = streams.since(0);
-    const busy = entries.some((e) => e.end === undefined);
-    if (entries.length !== seen || busy) {
-      seen = entries.length;
-      quietSince = Date.now();
-    } else if (entries.length > 0 && Date.now() - quietSince >= quietMs) return;
-    await page.waitForTimeout(100);
-  }
-}
-
 function inFlightNow(page: Page) {
   return page.evaluate(() =>
     Number(
@@ -928,9 +906,9 @@ function inFlightNow(page: Page) {
   );
 }
 
-async function prewarmAndPause(browser: Browser) {
+async function intentAndPause(browser: Browser) {
   console.log(
-    "# phone, fresh storage: the first page before the wall, and the player alone",
+    "# phone, fresh storage: nothing before the wall, a press starts it, and the player alone",
   );
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -941,38 +919,45 @@ async function prewarmAndPause(browser: Browser) {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   const streams = watchStreams(page);
+  const frames: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/frame"))
+      frames.push(request.url());
+  });
   await planRoute(page);
-  await waitForQuiet(page, streams, 1500, 20_000);
-  const before = streams.since(0);
-  const prewarmed = new Set(before.entries.map((e) => e.stream));
+  await page.waitForTimeout(5000);
+  const closed = streams.since(0);
+  check(
+    closed.entries.length === 0 && frames.length === 0,
+    `a route on screen with the wall closed asks the city for nothing: ${closed.entries.length} /api/stream and ${frames.length} /api/frame requests in 5 s`,
+  );
 
   const openButton = page.getByRole("button", {
     name: /^Watch all cameras on this route/,
   });
   const wall = page.getByTestId("camera-wall");
-  const openMark = streams.mark();
-  await openButton.click();
+  await openButton.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  const box = await openButton.boundingBox();
+  check(box, "the Watch all button is on screen");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const pressMark = streams.mark();
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  const pressed = streams.since(pressMark);
+  const wallBeforeClick = await wall.count();
+  await page.mouse.up();
   await wall.waitFor();
+  await waitForActivePageSettled(page);
   const opened = await readTiles(page);
   const firstPage = opened.filter((t) => t.page === 0);
   const firstStreams = new Set(firstPage.map((t) => t.stream));
   check(
-    prewarmed.size > 0 &&
-      prewarmed.size <= firstPage.length &&
-      [...prewarmed].every((id) => firstStreams.has(id)) &&
-      before.peak.count <= MAX_CAPTURES,
-    `before the wall opens, only page 1 is captured: ${prewarmed.size} of ${firstPage.length} page 1 cameras, ${before.playlists} playlists, peak ${before.peak.count} at once`,
-  );
-  const openedRequests = streams
-    .since(openMark)
-    .entries.filter((e) => firstStreams.has(e.stream));
-  check(
-    firstPage.every(
-      (t) => t.snapshot === "captured" || t.snapshot === "offline",
-    ) &&
-      firstPage.some((t) => t.snapshot === "captured" && t.image !== null) &&
-      openedRequests.length === 0,
-    `the wall opens on page 1 already captured, with no new request for it: ${firstPage.map((t) => `#${t.order} ${t.snapshot}`).join(", ")}`,
+    wallBeforeClick === 0 &&
+      pressed.streams > 0 &&
+      pressed.streams <= MAX_CAPTURES &&
+      pressed.entries.every((e) => firstStreams.has(e.stream)),
+    `a mouse press on Watch all starts page 1 before the click: ${pressed.streams} cameras asked in the 150 ms before the wall, all on page 1`,
   );
 
   await page.waitForFunction(
@@ -1049,7 +1034,7 @@ try {
   await desktop(browser);
   await phone(browser);
   await edgeCases(browser);
-  await prewarmAndPause(browser);
+  await intentAndPause(browser);
 } finally {
   await browser.close();
 }

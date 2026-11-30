@@ -59,6 +59,7 @@ import {
   holdSnapshots,
   pauseSnapshots,
   SnapshotLayer,
+  StartWallCaptures,
 } from "./SnapshotCaptures";
 
 const loadCameraWall = () => import("./CameraWall");
@@ -99,6 +100,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedBuffer: { value: Schema.String },
   ClickedCamera: { camera: Camera },
   ClickedWatchAll: {},
+  PressedWatchAll: { pointerType: Schema.String },
   LoadedMap: {},
   ClickedMap: { position: LatLng },
   ClickedMapCamera: { camera: Camera },
@@ -184,6 +186,8 @@ const WarmViewers = Command.make("WarmViewers", { args: {} }, () =>
     Effect.as(Component.noop),
   ),
 );
+
+const startWallCaptures = StartWallCaptures.make({}).pipe(Command.asNoop);
 
 const StorePlaces = Command.make(
   "StorePlaces",
@@ -665,7 +669,12 @@ export const AppNoDeps = AppDef.make({
         return bufferM === undefined ? $.model : $.evolve({ bufferM });
       },
       ClickedCamera: ({ camera }) => send({ type: "CAMERA_SELECTED", camera }),
-      ClickedWatchAll: () => send({ type: "WALL_OPENED" }),
+      ClickedWatchAll: () =>
+        send({ type: "WALL_OPENED" }).run(startWallCaptures),
+      PressedWatchAll: ({ pointerType }) =>
+        pointerType === "mouse" || pointerType === "pen"
+          ? $.run(startWallCaptures)
+          : $.model,
       LoadedMap: () => $.evolve({ mapLoaded: true }),
       ClickedMap: ({ position }) => send({ type: "MAP_CLICKED", position }),
       ClickedMapCamera: ({ camera }) =>
@@ -825,6 +834,9 @@ export const AppNoDeps = AppDef.make({
               .attr("type", "button")
               .class(
                 "w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700",
+              )
+              .on("pointerdown", ({ pointerType }) =>
+                Msg.PressedWatchAll({ pointerType }),
               )
               .on("click", Msg.ClickedWatchAll())
               .children(
