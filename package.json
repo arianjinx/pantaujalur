@@ -1,5 +1,6 @@
 {
   "name": "pantaujalur",
+  "description": "A web app that shows the fastest driving route across Malang, Indonesia, and the public CCTV cameras along it.",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -24,7 +25,8 @@
     "e2e:places": "bun scripts/e2e-places.ts",
     "deploy": "alchemy deploy --stage prod",
     "demo:record": "bun scripts/record-demo.ts",
-    "relay:deploy": "bun scripts/deploy-relay.ts"
+    "relay:deploy": "bun scripts/deploy-relay.ts",
+    "brand": "bun scripts/brand.ts"
   },
   "dependencies": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@5ea1d7702277bdee16eb1cbffd0798b381c6515a",

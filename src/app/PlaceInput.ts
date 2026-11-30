@@ -20,6 +20,7 @@ import {
 } from "../places/places-store";
 import { GetPointLabel } from "../queries/GetPointLabel";
 import { SearchPlaces } from "../queries/SearchPlaces";
+import { CloseIcon, RecentIcon, StarIcon } from "./icons";
 
 export const SEARCH_DEBOUNCE_MS = 450;
 export const MIN_SEARCH_LENGTH = 3;
@@ -317,8 +318,8 @@ export const PlaceInput = PlaceInputDef.make({
                     .attr("type", "button")
                     .class(
                       savedName !== undefined
-                        ? "text-lg leading-none text-amber-500"
-                        : "text-lg leading-none text-slate-400 hover:text-amber-500",
+                        ? "text-amber-500"
+                        : "text-slate-400 hover:text-amber-500",
                     )
                     .attrs({
                       "aria-label":
@@ -328,7 +329,7 @@ export const PlaceInput = PlaceInputDef.make({
                       "aria-expanded": String(model.saving),
                     })
                     .on("click", Msg.ClickedStar())
-                    .children(savedName !== undefined ? "★" : "☆"),
+                    .children(StarIcon(h, savedName !== undefined)),
                   model.saving &&
                     h.form
                       .attr("aria-label", `Save ${field}`)
@@ -385,7 +386,7 @@ export const PlaceInput = PlaceInputDef.make({
                     .class("text-slate-400 hover:text-slate-700")
                     .attr("aria-label", `Clear ${field}`)
                     .on("click", Msg.ClickedClear())
-                    .children("✕"),
+                    .children(CloseIcon(h)),
                 ),
               )
           : status !== "" &&
@@ -492,8 +493,12 @@ export const PlaceInput = PlaceInputDef.make({
                               .children(
                                 h.span
                                   .attr("aria-hidden", "true")
-                                  .class("text-slate-400")
-                                  .children(name ? "★" : "↺"),
+                                  .class("self-center text-slate-400")
+                                  .children(
+                                    name
+                                      ? StarIcon(h, true, "size-3.5")
+                                      : RecentIcon(h, "size-3.5"),
+                                  ),
                                 h.span
                                   .class("min-w-0 truncate")
                                   .children(

@@ -6,6 +6,7 @@ import * as Queue from "effect/Queue";
 import { capturePriority, isStale } from "../components/snapshotQueue";
 import { Camera, CameraOnRoute, Place, Route } from "../domain/types";
 import { formatKm, kmNumber } from "./format";
+import { PlayIcon } from "./icons";
 import {
   PrioritizeSnapshots,
   RefreshAllSnapshots,
@@ -448,10 +449,10 @@ function Tile(h: H, entry: WallEntry, snapshot: TileSnapshot, now: number) {
               "aria-label": `Watch camera ${order} live: ${camera.name}`,
             })
             .class(
-              "pointer-events-auto shrink-0 rounded bg-red-600 px-2 py-1 text-[11px] font-bold tracking-wide text-white uppercase hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none",
+              "pointer-events-auto inline-flex shrink-0 items-center gap-1 rounded bg-red-600 px-2 py-1 text-[11px] font-bold tracking-wide text-white uppercase hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none",
             )
             .on("click", Msg.ClickedLive({ camera }))
-            .children("▶ Live"),
+            .children(PlayIcon(h, "size-2.5"), "Live"),
         ),
     );
 }

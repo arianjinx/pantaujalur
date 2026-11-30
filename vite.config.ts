@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import cloudflare from "@alchemy.run/cloudflare-runtime/vite";
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 const WORKER_MAIN = "src/worker/index.ts";
 const API_FIRST = ["/api/*"];
@@ -12,10 +12,38 @@ const SPA_ASSETS = {
   headers: readFileSync("public/_headers", "utf8"),
 };
 
+const SHARE_IMAGE = {
+  path: "/og.png",
+  width: "1200",
+  height: "630",
+  alt: "pantaujalur: the fastest route across Malang and the CCTV cameras along it",
+};
+
+const shareImage = (): Plugin => ({
+  name: "pantaujalur:share-image",
+  transformIndexHtml: () => {
+    const domain = process.env.APP_DOMAIN || undefined;
+    const url = `${domain ? `https://${domain}` : ""}${SHARE_IMAGE.path}`;
+    const meta = (key: "name" | "property", name: string, content: string) => ({
+      tag: "meta",
+      attrs: { [key]: name, content },
+      injectTo: "head" as const,
+    });
+    return [
+      meta("property", "og:image", url),
+      meta("property", "og:image:width", SHARE_IMAGE.width),
+      meta("property", "og:image:height", SHARE_IMAGE.height),
+      meta("property", "og:image:alt", SHARE_IMAGE.alt),
+      meta("name", "twitter:image", url),
+    ];
+  },
+});
+
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   plugins: [
     tailwindcss(),
+    shareImage(),
     process.env.ALCHEMY_CLOUDFLARE_VITE_INJECTED === "1"
       ? null
       : cloudflare({

@@ -1,6 +1,7 @@
 import {
   AbsoluteFill,
   Freeze,
+  Img,
   interpolate,
   OffthreadVideo,
   Sequence,
@@ -134,9 +135,12 @@ function CaptionBand({
         fontFamily: FONT,
       }}
     >
-      {title !== "PantauJalur" && (
+      {title !== "pantaujalur" && (
         <div
           style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
             color: ORANGE,
             fontWeight: 800,
             fontSize: 26,
@@ -144,7 +148,8 @@ function CaptionBand({
             textTransform: "uppercase",
           }}
         >
-          PantauJalur · live traffic cams on your route
+          <Img src={staticFile("mark.svg")} style={{ width: 34, height: 34 }} />
+          pantaujalur · live traffic cams on your route
         </div>
       )}
       <div
@@ -341,18 +346,11 @@ function Poster({ timeline }: { timeline: Timeline }) {
         >
           MALANG · LIVE CITY CCTV
         </div>
-        <div
-          style={{
-            color: "white",
-            fontWeight: 900,
-            fontSize: 132,
-            lineHeight: 1,
-            letterSpacing: "-0.03em",
-            marginTop: 12,
-          }}
-        >
-          PantauJalur
-        </div>
+        <Img
+          src={staticFile("logo-dark.svg")}
+          alt="pantaujalur"
+          style={{ display: "block", height: 132, marginTop: 20 }}
+        />
         <div
           style={{
             color: "#cbd5e1",

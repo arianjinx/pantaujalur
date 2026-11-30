@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -194,7 +194,7 @@ function wallPage(page: Page) {
 }
 
 async function walkthrough(page: Page) {
-  caption("PantauJalur", "Check the traffic on your route before you leave");
+  caption("pantaujalur", "Check the traffic on your route before you leave");
   await focus();
   await fast(async () => {
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
@@ -276,7 +276,7 @@ async function walkthrough(page: Page) {
   await focus();
   await page.waitForTimeout(1500);
 
-  caption("PantauJalur", "Open source · run it yourself");
+  caption("pantaujalur", "Open source · run it yourself");
   await page.waitForTimeout(3500);
 }
 
@@ -358,6 +358,8 @@ try {
     join(RECORDINGS, "timeline.json"),
     JSON.stringify(timeline, null, 2),
   );
+  for (const brandFile of ["mark.svg", "logo-dark.svg"])
+    await copyFile(join(ROOT, "brand", brandFile), join(RECORDINGS, brandFile));
   console.log(
     `recorded ${timeline.totalS.toFixed(1)} s in ${shots.length} frames`,
   );

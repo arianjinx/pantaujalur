@@ -1,8 +1,8 @@
-# pantaujalur
+# <img src="brand/mark.svg" alt="" width="36" height="36"> pantaujalur
 
 A web app that shows the fastest driving route across Malang, Indonesia, and the public CCTV cameras along it.
 
-**Status:** In use. It runs from a clone with `bun run dev`, and the owner deploys it to a Cloudflare Worker by hand. Public repository with one owner.
+The project is in use and has one owner. There is no public instance. Run it from a clone with `bun run dev`, or [deploy your own copy](#deploy) to your own Cloudflare account.
 
 <img src=".github/route.jpg" alt="The route from Stasiun Malang to Jl. Kayutangan, with the 19 cameras along it" width="49%">
 <img src=".github/wall.jpg" alt="The camera wall: one photo per camera, ordered along the route" width="49%">
@@ -38,7 +38,7 @@ You need:
 3. Read the route summary and the camera list. From Stasiun Malang to Universitas Brawijaya, the summary is `6.8 km · 9 min by car`, and the list is **Cameras along the route (40)**.
 4. Change **within** to 50, 100 or 200 m to set how far from the route a camera can be. It starts at 100 m.
 5. Select a camera in the list or on the map to watch it live.
-6. Select **Watch all cameras on this route (40)** to open the wall: one photo per camera, ordered from your start to your destination. **▶ Live** on a tile plays that camera.
+6. Select **Watch all cameras on this route (40)** to open the wall: one photo per camera, ordered from your start to your destination. **Live** on a tile plays that camera.
 
 The wall shows photos, not video. For each camera, it reads the playlist and then the newest segment, only as far as the first full frame. It stops the download there and turns that frame into the photo. A wall costs the city one playlist and the start of one short segment per camera, not a stream per tile.
 
@@ -63,7 +63,7 @@ You can also paste a Google Maps link, or coordinates such as `-7.96662, 112.632
 ```text
 ok - map rendered on the client
    origin: Stasiun Malang Bangunan Baru, Jalan Panglima Besar Sudirman, RW 07 KEL. KESATRIAN, KOTA MALANG
-   destination: Universitas Brawijaya, Jalan Bunga Andong Barat, Jatimulyo, Kota Malang
+   destination: Universitas Brawijaya, Jalan Taman Cibogo, 06, Kel Penanggungan
 ok - route found: 6.8 km · 9 min by car
 ok - route polyline drawn on the map
 ok - 40 cameras listed along the route
@@ -71,16 +71,6 @@ ok - 40 on-route cameras highlighted on the map
 ok - camera #1 "Jl. Sudirman Arah Utara" plays: ...
 ok - at least one camera on the route streamed live video
 ok - no uncaught page errors
-```
-
-## How it works
-
-The page is a static single-page app on Workers Static Assets. It asks the `/api` Worker for the cameras and the route. The server calls the city, OSRM and Nominatim. The map tiles come straight from OpenStreetMap:
-
-```text
-browser ──► /api Worker (Effect HttpApi) ──► cctv.malangkota.go.id   camera list, HLS streams
-   │                                    ──► OSRM, Nominatim          route, place search
-   └──► OpenStreetMap tiles
 ```
 
 ## Known limits
@@ -106,7 +96,7 @@ Know these limits before you rely on the app:
 | `CCTV_RELAY_SECRET`     | unset         | With the relay        | The secret the server sends to the relay in `x-relay-secret`. The relay needs 32 characters or more |
 | `RELAY_HOSTNAME`        | unset         | With `RELAY_ZONE`     | Deploy only. The relay's public hostname, such as `cctv-relay.example.com`                          |
 | `RELAY_ZONE`            | unset         | With `RELAY_HOSTNAME` | Deploy only. The Cloudflare zone of that hostname, such as `example.com`                            |
-| `APP_DOMAIN`            | `workers.dev` | No                    | Deploy only. A custom domain for the app                                                            |
+| `APP_DOMAIN`            | `workers.dev` | No                    | Deploy only. A custom domain for the app, and the host of its link preview image                    |
 | `CLOUDFLARE_API_TOKEN`  | unset         | To deploy             | A Cloudflare API token. [Deploy](#deploy) lists its permissions                                     |
 | `CLOUDFLARE_ACCOUNT_ID` | unset         | To deploy             | The Cloudflare account ID                                                                           |
 
@@ -146,10 +136,13 @@ In the prod deploy, the Worker gets `CCTV_UPSTREAM_URL` from `RELAY_HOSTNAME`.
 | `scripts/verify.sh`   | The gate: the repository rules, lint, typecheck, test and build. It ends with `verify: green`              |
 | `scripts/score`       | Prints the score of each rung in `GOAL.md` as one JSON line. `--all` lists every failing case              |
 | `bun run demo:record` | Records a walkthrough of the running app and edits it into a video with Remotion, in `video/`              |
+| `bun run brand`       | Renders the icons, favicons and share images in `public/` and `brand/` from the SVGs in `brand/`           |
 
 The three e2e scripts need `bun run dev` running and a network the city accepts.
 
 ## Deploy
+
+Every deploy is your own: your Cloudflare account, your relay and your secrets. The repository names no hosted instance, and a fork deploys nothing until you set its secrets.
 
 The app runs on a Cloudflare Worker, deployed with [Alchemy](https://alchemy.run). A deploy runs only by hand:
 
@@ -191,6 +184,14 @@ To check that your machine can reach the city, open <http://localhost:1337/api/c
 
 ## Project structure
 
+The page is a static single-page app on Workers Static Assets. It asks the `/api` Worker for the cameras and the route. The server calls the city, OSRM and Nominatim. The map tiles come straight from OpenStreetMap:
+
+```text
+browser ──► /api Worker (Effect HttpApi) ──► cctv.malangkota.go.id   camera list, HLS streams
+   │                                    ──► OSRM, Nominatim          route, place search
+   └──► OpenStreetMap tiles
+```
+
 | Path             | What it holds                                                                                             |
 | ---------------- | --------------------------------------------------------------------------------------------------------- |
 | `src/domain`     | `camerasAlongRoute`, which keeps the cameras near the route and orders them from the start                |
@@ -198,7 +199,7 @@ To check that your machine can reach the city, open <http://localhost:1337/api/c
 | `src/places`     | Recent trips and saved places, in `localStorage`                                                          |
 | `src/gmaps`      | Reads a pasted or shared Google Maps link or coordinates, and builds the links out to Google Maps         |
 | `src/server`     | The city session, the camera list, the stream proxy, OSRM, Nominatim and the Google Maps link reader      |
-| `src/app`        | The Effect UI screens: home, the map mount, the camera list, the live player and the wall                 |
+| `src/app`        | The Effect UI screens: home, the map mount, the camera list, the live player, the wall and the icons      |
 | `src/queries`    | The Effect UI queries for cameras, routes, place search, point labels and Google Maps links               |
 | `src/api`        | The HttpApi contract the Worker serves and the browser calls                                              |
 | `src/client`     | The browser's `fetch` client for that contract                                                            |
@@ -208,7 +209,46 @@ To check that your machine can reach the city, open <http://localhost:1337/api/c
 | `scripts`        | The e2e scripts, the gate, the relay installer, and the meter in `scripts/frontier`                       |
 | `testdata`       | Recorded routes, place searches, cameras, states, segment heads and Maps links the score and tests replay |
 | `video`          | The Remotion project for `bun run demo:record`                                                            |
+| `brand`          | The logo, the app mark and the share images. See [Brand](#brand)                                          |
 | `docs`           | [DEVIATIONS.md](docs/DEVIATIONS.md): where this stack departs from the owner's standards, and why         |
+
+## Brand
+
+The logo, the app mark and the share images are in `brand/` and `public/`. The SVGs are the source. After you change one, run `bun run brand` with Chrome installed to render the PNGs again.
+
+The mark is a route on a dark tile: green for the start, an orange camera on the way, and red for the destination. These are the map's colors. The wordmark is "pantaujalur" in lowercase, in Inter at weight 750. It is outlined in the SVG, so it needs no font. "pantau" means watch, and "jalur" means route. Keep the wordmark's two colors, and leave clear space of half the mark's height around the logo.
+
+<details>
+<summary>The brand files and colors</summary>
+
+| File                          | Use                                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------------------- |
+| `brand/mark.svg`              | The app mark on its rounded tile. `public/favicon.svg` and `.github/icon.svg` are copies |
+| `brand/mark-maskable.svg`     | The mark full bleed, for Android maskable icons and the Apple icon                       |
+| `brand/logo.svg`              | The mark and the wordmark, for light backgrounds                                         |
+| `brand/logo-dark.svg`         | The same for dark backgrounds                                                            |
+| `brand/logo.png`              | `logo.svg` at 580 × 128, for places that take no SVG                                     |
+| `brand/logo-dark.png`         | `logo-dark.svg` at 580 × 128                                                             |
+| `brand/social-preview.png`    | The repository's social preview, 1280 × 640                                              |
+| `public/og.png`               | The link preview for the app, 1200 × 630                                                 |
+| `public/favicon.ico`          | 16, 32 and 48 px, for browsers that ask for `/favicon.ico`                               |
+| `public/apple-touch-icon.png` | 180 px, for the iOS home screen                                                          |
+| `public/icon-*.png`           | The install icons that `manifest.webmanifest` lists                                      |
+
+| Color       | Hex       | Where                                     |
+| ----------- | --------- | ----------------------------------------- |
+| Ink         | `#0f172a` | The tile, text, `theme_color`             |
+| Route       | `#2563eb` | The route on the map, "jalur" in the logo |
+| Route, dark | `#60a5fa` | "jalur" on dark backgrounds               |
+| Camera      | `#f97316` | Camera markers                            |
+| Start       | `#16a34a` | The start marker                          |
+| Destination | `#dc2626` | The destination marker                    |
+
+</details>
+
+Link previews need an absolute image URL. When you set `APP_DOMAIN` for the build, it writes `og:image` as `https://<APP_DOMAIN>/og.png`. Without it, the URL stays relative, and some sites show no image. The share card takes its photo from `.github/route.jpg`.
+
+To give your fork the social preview, open its **Settings**, then **Social preview**, and upload `brand/social-preview.png`.
 
 ## Contributing
 

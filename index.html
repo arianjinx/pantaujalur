@@ -3,12 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0f172a" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Malang CCTV Route</title>
     <meta
       name="description"
       content="Pick a start and a destination in Malang and watch the city's traffic cameras along the way."
     />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="pantaujalur" />
+    <meta property="og:title" content="Malang CCTV Route" />
+    <meta
+      property="og:description"
+      content="See traffic before you leave: the fastest driving route across Malang, and the city's public CCTV cameras along it."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://tile.openstreetmap.org" />
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
@@ -18,11 +30,20 @@
       <div
         class="order-2 min-h-0 flex-1 space-y-5 border-slate-200 p-4 md:order-1 md:w-[400px] md:flex-none md:border-r"
       >
-        <div>
-          <p class="text-lg font-bold">Malang CCTV Route</p>
-          <p class="text-sm text-slate-500">
-            Fastest driving route and the public city cameras along it.
-          </p>
+        <div class="flex items-start gap-3">
+          <img
+            src="/favicon.svg"
+            alt=""
+            width="32"
+            height="32"
+            class="mt-0.5 size-9 shrink-0 rounded-lg"
+          />
+          <div>
+            <p class="text-lg font-bold">Malang CCTV Route</p>
+            <p class="text-sm text-slate-500">
+              Fastest driving route and the public city cameras along it.
+            </p>
+          </div>
         </div>
       </div>
       <div

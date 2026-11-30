@@ -53,6 +53,7 @@ import { ResolveMapsLink } from "../queries/ResolveMapsLink";
 import { SearchPlaces } from "../queries/SearchPlaces";
 import { DrawMap, MapReport } from "./DrawMap";
 import { BUFFER_OPTIONS_M, BufferM, formatKm } from "./format";
+import { BrandMark, CloseIcon } from "./icons";
 import { type LinkStatus, PlaceInput } from "./PlaceInput";
 
 const loadCameraWall = () => import("./CameraWall");
@@ -371,7 +372,7 @@ function YourTrips(h: H, model: AppModel) {
                     "rounded-r-full py-1.5 pr-3 pl-1.5 text-slate-400 hover:text-slate-700",
                   )
                   .on("click", Msg.ClickedForgetTrip({ trip }))
-                  .children("✕"),
+                  .children(CloseIcon(h, "size-3.5")),
               );
           }),
         ),
@@ -700,14 +701,19 @@ export const AppNoDeps = AppDef.make({
           "order-2 min-h-0 flex-1 space-y-5 overflow-y-auto border-slate-200 p-4 md:order-1 md:w-[400px] md:flex-none md:border-r",
         )
         .children(
-          h.header.children(
-            h.h1.class("text-lg font-bold").children("Malang CCTV Route"),
-            h.p
-              .class("text-sm text-slate-500")
-              .children(
-                "Fastest driving route and the public city cameras along it.",
+          h.header
+            .class("flex items-start gap-3")
+            .children(
+              BrandMark(h, "mt-0.5 size-9 rounded-lg"),
+              h.div.children(
+                h.h1.class("text-lg font-bold").children("Malang CCTV Route"),
+                h.p
+                  .class("text-sm text-slate-500")
+                  .children(
+                    "Fastest driving route and the public city cameras along it.",
+                  ),
               ),
-          ),
+            ),
           YourTrips(h, model),
           PlaceInput(h, {
             key: "origin",
