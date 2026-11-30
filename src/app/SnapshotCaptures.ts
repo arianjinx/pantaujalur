@@ -5,6 +5,7 @@ import {
   Effect,
   Exit,
   Layer,
+  Schedule,
   Schema,
   Scope,
   Stream,
@@ -33,7 +34,11 @@ export const keyOf = (cameras: readonly Camera[]) =>
 
 const INTENT_LASTS_MS = 500;
 
-const loadOpener = () => import("./openSnapshotQueue");
+const OPENER_RETRY_MS = 1000;
+
+const opener = Effect.tryPromise(() => import("./openSnapshotQueue")).pipe(
+  Effect.retry({ times: 2, schedule: Schedule.spaced(OPENER_RETRY_MS) }),
+);
 
 function makeCaptures(layerScope: Scope.Scope) {
   let held: Held | null = null;
@@ -47,16 +52,14 @@ function makeCaptures(layerScope: Scope.Scope) {
 
   const queue = () => held?.queue ?? null;
 
-  const apply = Effect.suspend(() => {
-    const current = queue();
-    if (!current) return Effect.void;
-    return players > 0 ? current.pause : current.demand(effective());
-  });
+  const apply = Effect.suspend(
+    () => queue()?.demand(effective()) ?? Effect.void,
+  );
 
   const build = (entry: Held, cameras: readonly Camera[], old: Held | null) =>
     Effect.gen(function* () {
       if (old) yield* Scope.close(old.scope, Exit.void);
-      const { openSnapshotQueue } = yield* Effect.promise(loadOpener);
+      const { openSnapshotQueue } = yield* opener;
       const opened = yield* openSnapshotQueue(
         cameras,
         () => (held === entry ? effective() : NOTHING),
@@ -65,7 +68,14 @@ function makeCaptures(layerScope: Scope.Scope) {
       entry.queue = opened;
       yield* opened.refreshStale;
       yield* Deferred.succeed(entry.ready, opened);
-    });
+    }).pipe(
+      Effect.catch(() =>
+        Effect.suspend(() => {
+          if (held === entry) held = null;
+          return Scope.close(entry.scope, Exit.void);
+        }),
+      ),
+    );
 
   const hold = (cameras: readonly Camera[]) =>
     Effect.uninterruptibleMask((restore) =>

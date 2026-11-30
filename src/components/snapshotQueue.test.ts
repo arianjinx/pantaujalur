@@ -481,60 +481,54 @@ describe("demand", () => {
   });
 });
 
-describe("pause", () => {
+describe("no demand under the live player", () => {
   const now = 100 * MINUTE;
-  const stale = frameAt(now - 16 * MINUTE);
 
-  test("pausing interrupts the captures in flight and puts them back with their old frame", async () => {
-    const { fake, queue, kind, shown, persisted } = setup(
-      5,
-      { "cam-1": stale },
-      now,
-    );
+  test("dropping the demand lets the captures in flight finish and keeps their frames", async () => {
+    const { fake, queue, kind, persisted } = setup(5, {}, now);
     const inFlight = fake.calls.slice();
-    queue.pause();
+    queue.demand(DEMAND_NONE);
     expect(["cam-1", "cam-2", "cam-3"].map(kind)).toEqual([
-      "pending",
-      "pending",
-      "pending",
+      "capturing",
+      "capturing",
+      "capturing",
     ]);
-    expect(shown("cam-1")?.capturedAt).toEqual(stale.capturedAt);
-    await flush();
-    expect(inFlight.every((c) => c.signal.aborted)).toBe(true);
-    expect(fake.calls).toHaveLength(3);
-    queue.refreshStale();
-    queue.refreshAll();
-    await flush();
-    expect(fake.calls).toHaveLength(3);
-    expect(persisted).toEqual([]);
-  });
-
-  test("a capture that answers after the pause is dropped", async () => {
-    const { fake, queue, kind, persisted } = setup(2, {}, now);
-    const late = fake.call("cam-1");
-    queue.pause();
-    late.succeed();
-    await flush();
-    expect(kind("cam-1")).toBe("pending");
-    expect(persisted).toEqual([]);
-  });
-
-  test("resuming starts the interrupted cameras again, first in line", async () => {
-    const { fake, queue } = setup(6, {}, now);
-    queue.pause();
-    await flush();
-    queue.demand(DEMAND_ALL);
-    expect(fake.ids()).toEqual([
-      "cam-1",
-      "cam-2",
-      "cam-3",
-      "cam-1",
-      "cam-2",
-      "cam-3",
-    ]);
+    expect(inFlight.some((c) => c.signal.aborted)).toBe(false);
     await completeAll(fake);
+    expect(["cam-1", "cam-2", "cam-3"].map(kind)).toEqual([
+      "captured",
+      "captured",
+      "captured",
+    ]);
+    expect(persisted.map((p) => p.id)).toEqual(["cam-1", "cam-2", "cam-3"]);
+    expect(fake.calls).toHaveLength(3);
+  });
+
+  test("with no demand a tap, refresh all and a stale check start nothing", async () => {
+    const { fake, queue, kind } = setup(4, {}, now, {}, DEMAND_NONE);
+    queue.refresh("cam-2");
+    queue.refreshAll();
+    queue.refreshStale();
+    await flush();
+    expect(fake.calls).toHaveLength(0);
+    expect(kind("cam-2")).toBe("pending");
+  });
+
+  test("the demand coming back asks each camera once, the tapped one first and fresh", async () => {
+    const { fake, queue } = setup(5, {}, now);
+    queue.demand(DEMAND_NONE);
+    queue.refresh("cam-5");
+    await completeAll(fake);
+    queue.demand(DEMAND_ALL);
+    await completeAll(fake);
+    expect(fake.calls.map((c) => `${c.id} ${c.fresh}`)).toEqual([
+      "cam-1 false",
+      "cam-2 false",
+      "cam-3 false",
+      "cam-5 true",
+      "cam-4 false",
+    ]);
     expect(fake.maxRunning()).toBe(3);
-    expect(fake.calls).toHaveLength(9);
   });
 });
 
@@ -560,15 +554,6 @@ describe("fresh", () => {
       "cam-1 false",
       "cam-2 false",
     ]);
-  });
-
-  test("a fresh capture interrupted by a pause is fresh again when it resumes", async () => {
-    const { fake, queue } = setup(1, { "cam-1": frameAt(now - MINUTE) }, now);
-    queue.refresh("cam-1");
-    queue.pause();
-    await flush();
-    queue.demand(DEMAND_ALL);
-    expect(fake.calls.map((c) => c.fresh)).toEqual([true, true]);
   });
 });
 

@@ -984,7 +984,7 @@ async function intentAndPause(browser: Browser) {
         .querySelector("[data-captures-in-flight]")
         ?.getAttribute("data-captures-in-flight") === "0",
     null,
-    { timeout: 2000 },
+    { timeout: 15_000 },
   );
   const pausedMark = streams.mark();
   const pausedTiles = await readTiles(page);
@@ -996,7 +996,7 @@ async function intentAndPause(browser: Browser) {
     (await inFlightNow(page)) === 0 &&
       duringPlayer.length === 0 &&
       pausedTiles.every((t) => t.snapshot !== "capturing"),
-    `while the live player is open over the wall, no capture runs: in flight 0, ${duringPlayer.length} requests for other cameras in 4 s`,
+    `under the live player the captures in flight finish and no other starts: in flight 0, ${duringPlayer.length} requests for other cameras in 4 s`,
   );
 
   const resumeMark = streams.mark();

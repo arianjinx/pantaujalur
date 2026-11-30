@@ -1,4 +1,4 @@
-import { Clock, Effect, Exit, Fiber, Scope, Stream } from "effect";
+import { Clock, Effect, Exit, Scope, Stream } from "effect";
 import * as Queue from "effect/Queue";
 
 import type { Camera } from "#/domain/types";
@@ -95,10 +95,7 @@ export interface SnapshotQueue {
   readonly refreshAll: Effect.Effect<void>;
   readonly refreshStale: Effect.Effect<void>;
   readonly demand: (demand: SnapshotDemand) => Effect.Effect<void>;
-  readonly pause: Effect.Effect<void>;
 }
-
-type Running = { fiber: Fiber.Fiber<void> | undefined; fresh: boolean };
 
 export const makeSnapshotQueue = Effect.fnUntraced(function* ({
   cameras,
@@ -147,7 +144,7 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
   let demand = initialDemand;
   let demanded = demandedSet(demand);
   const asked = new Set<string>();
-  const running = new Map<string, Running>();
+  const inFlight = new Set<string>();
   const listeners = new Set<() => void>();
   let closed = false;
 
@@ -155,7 +152,7 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
     scope,
     Effect.sync(() => {
       closed = true;
-      running.clear();
+      inFlight.clear();
       for (const id of snapshots.keys()) {
         const frame = frameOf(id);
         if (frame) revoke(frame);
@@ -211,14 +208,10 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
     return best;
   }
 
-  const finish = (
-    id: string,
-    handle: Running,
-    exit: Exit.Exit<StoredFrame, unknown>,
-  ) =>
+  const finish = (id: string, exit: Exit.Exit<StoredFrame, unknown>) =>
     Effect.suspend(() => {
-      if (closed || running.get(id) !== handle) return Effect.void;
-      running.delete(id);
+      inFlight.delete(id);
+      if (closed) return Effect.void;
       const previous = frameOf(id);
       if (Exit.isSuccess(exit)) {
         persist(id, exit.value);
@@ -241,27 +234,20 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
     Effect.suspend(() => {
       const camera = byId.get(id);
       if (!camera) return Effect.void;
-      const handle: Running = { fiber: undefined, fresh: asked.delete(id) };
-      running.set(id, handle);
+      inFlight.add(id);
       update(id, { kind: "capturing", ...withPrevious(frameOf(id)) });
       return Effect.forkIn(
-        capture(camera, { fresh: handle.fresh }).pipe(
+        capture(camera, { fresh: asked.delete(id) }).pipe(
           Effect.exit,
-          Effect.flatMap((exit) => finish(id, handle, exit)),
+          Effect.flatMap((exit) => finish(id, exit)),
         ),
         scope,
         { startImmediately: true },
-      ).pipe(
-        Effect.tap((fiber) =>
-          Effect.sync(() => {
-            if (running.get(id) === handle) handle.fiber = fiber;
-          }),
-        ),
       );
     });
 
   const pump: Effect.Effect<void> = Effect.suspend(() => {
-    if (closed || running.size >= MAX_CONCURRENT_CAPTURES) return Effect.void;
+    if (closed || inFlight.size >= MAX_CONCURRENT_CAPTURES) return Effect.void;
     const id = next();
     if (id === undefined) return Effect.void;
     return Effect.andThen(start(id), pump);
@@ -329,20 +315,6 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
         demanded = demandedSet(next);
         return pump;
       }),
-    pause: Effect.suspend(() => {
-      demand = DEMAND_NONE;
-      demanded = demandedSet(demand);
-      if (closed) return Effect.void;
-      const paused = [...running];
-      running.clear();
-      const fibers: Fiber.Fiber<void>[] = [];
-      for (const [id, handle] of paused) {
-        if (handle.fresh) asked.add(id);
-        if (handle.fiber) fibers.push(handle.fiber);
-        update(id, { kind: "pending", ...withPrevious(frameOf(id)) });
-      }
-      return Fiber.interruptAll(fibers);
-    }),
   };
   return queue;
 });
@@ -371,9 +343,6 @@ export function createSnapshotQueue({
     refreshAll: () => Effect.runSync(queue.refreshAll),
     refreshStale: () => Effect.runSync(queue.refreshStale),
     demand: (demand: SnapshotDemand) => Effect.runSync(queue.demand(demand)),
-    pause: () => {
-      Effect.runFork(queue.pause);
-    },
     dispose: () => {
       Effect.runFork(Scope.close(scope, Exit.void));
     },
