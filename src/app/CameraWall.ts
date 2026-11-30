@@ -30,6 +30,13 @@ const LAYOUTS: { query: string; layout: Layout }[] = [
 const FALLBACK_LAYOUT: Layout = { cols: 1, rows: 1 };
 const GAP_PX = 8;
 const SCROLL_SETTLE_MS = 100;
+const OWN_SCROLL_LIMIT_MS = 2_000;
+const USER_SCROLL_INPUTS = [
+  "pointerdown",
+  "touchstart",
+  "wheel",
+  "keydown",
+] as const;
 const CLOCK_TICK = "15 seconds";
 
 function currentLayoutIndex() {
@@ -103,23 +110,43 @@ const ScrollToPage = Mount.makeStream(
     Stream.callback<number>((queue) =>
       Effect.gen(function* () {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const onScroll = () => {
-          clearTimeout(timer);
-          timer = setTimeout(
-            () =>
-              Queue.offerUnsafe(
-                queue,
-                Math.round(scroller.scrollLeft / scroller.clientWidth),
-              ),
-            SCROLL_SETTLE_MS,
+        let ownScroll: { left: number; startedAt: number } | null = null;
+        const settle = () => {
+          if (scroller.clientWidth === 0) return;
+          if (ownScroll) {
+            const arrived = Math.abs(scroller.scrollLeft - ownScroll.left) < 2;
+            const overdue =
+              performance.now() - ownScroll.startedAt > OWN_SCROLL_LIMIT_MS;
+            if (!arrived && !overdue) {
+              timer = setTimeout(settle, SCROLL_SETTLE_MS);
+              return;
+            }
+            ownScroll = null;
+          }
+          Queue.offerUnsafe(
+            queue,
+            Math.round(scroller.scrollLeft / scroller.clientWidth),
           );
         };
+        const onScroll = () => {
+          clearTimeout(timer);
+          timer = setTimeout(settle, SCROLL_SETTLE_MS);
+        };
+        const onUserInput = () => {
+          ownScroll = null;
+        };
         yield* Effect.acquireRelease(
-          Effect.sync(() => scroller.addEventListener("scroll", onScroll)),
+          Effect.sync(() => {
+            scroller.addEventListener("scroll", onScroll);
+            for (const type of USER_SCROLL_INPUTS)
+              scroller.addEventListener(type, onUserInput, { passive: true });
+          }),
           () =>
             Effect.sync(() => {
               clearTimeout(timer);
               scroller.removeEventListener("scroll", onScroll);
+              for (const type of USER_SCROLL_INPUTS)
+                scroller.removeEventListener(type, onUserInput);
             }),
         );
         let scrolledPageSize: number | null = null;
@@ -130,8 +157,10 @@ const ScrollToPage = Mount.makeStream(
             else if (scrolledPageSize !== pageSize) {
               scrolledPageSize = pageSize;
               scroller.scrollLeft = left;
-            } else if (Math.abs(scroller.scrollLeft - left) >= 1)
+            } else if (Math.abs(scroller.scrollLeft - left) >= 1) {
+              ownScroll = { left, startedAt: performance.now() };
               scroller.scrollTo({ left, behavior: "smooth" });
+            }
           }),
         ).pipe(Effect.forkScoped);
       }),

@@ -29,6 +29,13 @@ A speed number counts only when measured this way:
 
 ## Evidence
 
+### 2026-11-30 a wall page jump captures the chosen page first
+
+- Bug: a jump of several pages scrolls smoothly, and a gap of more than 100 ms between its scroll events let the settle timer report a page on the way. The wall then reordered the queue for pages 3, 4 and 5 before page 6, and the phone check "jumping to page 6 captures its 3 waiting cameras next" failed. A trace showed the report at a page in between, then a second at page 6.
+- Change, in `src/app/CameraWall.ts` `ScrollToPage`: while the wall's own smooth scroll has not reached its target, a settle waits another 100 ms instead of reporting. A `pointerdown`, `touchstart`, `wheel` or `keydown` on the wall hands the scroll back to the user, and a scroll still on its way after 2 s reports anyway. A settle with a zero width reports nothing. `scrollend` was tried first and dropped: a late `scrollend` from an earlier jump moved the model to the wrong page, and "Escape closes the player and returns to the same wall page" failed 4 of 4.
+- `bun run e2e:wall`, same machine and worktree, `bun run dev`: the page 6 check failed 3 of 5 on `d562c43` and passed 5 of 5 with the change. No check failed in any run with the change; the last printed 40 ok.
+- Not verified: a real touch screen; the e2e swipe is a CDP touch gesture.
+
 ### 2026-11-30 wall snapshots from the keyframe
 
 - Change, in `src/components`: a capture reads the newest segment only up to its first H.264 access unit (`keyframe.ts`), cancels the rest, decodes it with WebCodecs `VideoDecoder` and encodes the JPEG. hls.js and MSE stay as the fallback where `VideoDecoder` is missing or refuses the codec. In `withRetries`, a `CameraOffline` (playlist 404) is final at the first answer: it used to hold one of the three capture slots through the 2 s and 5 s sleeps, and the queue already rechecks it after 5 minutes. Other errors keep their retries. The test "a later try that works ends the capture" now fails its first try with HTTP 502, since a 404 no longer retries. The budget is unchanged: 3 captures at once, 15 and 5 minutes, no `<video>` on the wall, the proxy and relay untouched.
