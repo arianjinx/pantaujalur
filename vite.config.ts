@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import cloudflare from "@alchemy.run/cloudflare-runtime/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
@@ -7,6 +9,7 @@ const API_FIRST = ["/api/*"];
 const SPA_ASSETS = {
   notFoundHandling: "single-page-application" as const,
   runWorkerFirst: API_FIRST,
+  headers: readFileSync("public/_headers", "utf8"),
 };
 
 export default defineConfig({
