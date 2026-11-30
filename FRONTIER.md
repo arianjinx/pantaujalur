@@ -29,6 +29,16 @@ A speed number counts only when measured this way:
 
 ## Evidence
 
+### 2026-11-30 wall snapshots from the keyframe
+
+- Change, in `src/components`: a capture reads the newest segment only up to its first H.264 access unit (`keyframe.ts`), cancels the rest, decodes it with WebCodecs `VideoDecoder` and encodes the JPEG. hls.js and MSE stay as the fallback where `VideoDecoder` is missing or refuses the codec. In `withRetries`, a `CameraOffline` (playlist 404) is final at the first answer: it used to hold one of the three capture slots through the 2 s and 5 s sleeps, and the queue already rechecks it after 5 minutes. Other errors keep their retries. The test "a later try that works ends the capture" now fails its first try with HTTP 502, since a 404 no longer retries. The budget is unchanged: 3 captures at once, 15 and 5 minutes, no `<video>` on the wall, the proxy and relay untouched.
+- Machine: `darwin 27.2.0`, 10 cores, load 1.1 to 4.8, Chrome, `bun run dev` from the same worktree, the city answering. The city's 404s are final: three offline streams polled for 12 s never answered 200.
+- Per capture, measured on the React tree at `306f9c9` (same capture code), interleaved A B, B A in one Chrome page, 6 rounds over the same 12 cameras: live capture median 302 ms to 101 ms (n 54 each), offline camera median 7231 ms to 50 ms (n 18 each), segment bytes per capture (resource timing `encodedBodySize`) median 78.6 KB to 54.9 KB. About 100 ms of each live capture was hls.js starting its worker and MediaSource before it asked for the segment.
+- `bun run e2e:wall` on this tree, Stasiun Malang to Universitas Brawijaya, 40 cameras, 4 of them HTTP 404, interleaved base `e38a754`, candidate, candidate, base: page 1 settles in 8.1, 1.1, 0.8, 8.1 s; the whole wall in 15.5, 3.4, 3.6, 15.5 s; playlists per open 48 before, 40 after. The phone check "jumping to page 6 captures its 3 waiting cameras next" failed in both base runs and in the first candidate run, and passed in the second, where every check passed. It fails on the base, so it is not this change. Its byte line reads 13 KiB after because Playwright does not count a body the page cancels; use the resource timing figure above.
+- `scripts/verify.sh` green. `bun test src/components`: 41 pass. The new 404 test fails on `e38a754`.
+- Recorded input: `testdata/segment-baseline-head.bin` and `testdata/segment-main-head.bin`, heads of two live segments. The reader returns exactly the first video packet `ffprobe -show_packets` reports (18381 and 33191 bytes) before it reads the next one.
+- Not verified: Safari and iOS, which take the WebCodecs path from 16.4 and the hls.js path before it; a phone network, where stopping at the keyframe should save more than on this link; the built Worker.
+
 ### 2026-11-29 Effect UI rewrite
 
 - What changed: the app moved from React, TanStack Start, TanStack Query and XState to Effect v4 and Effect UI (`@effect/ui` pinned to commit `5ea1d77`), a single-page app on Workers Static Assets with one Effect `HttpApi` Worker for `/api/*`. Deviations from `STACK.md` are in `docs/DEVIATIONS.md`.

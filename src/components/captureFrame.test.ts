@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 
 import { Clock, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
@@ -10,6 +11,11 @@ import {
   TIMEOUT_MS,
   withRetries,
 } from "./captureFrame";
+import {
+  createKeyframeReader,
+  KeyframeUnavailable,
+  nalTypes,
+} from "./keyframe";
 import { CameraOffline } from "./snapshotQueue";
 
 const runTimed = <A, E>(program: Effect.Effect<A, E>) =>
@@ -98,13 +104,35 @@ describe("withRetries", () => {
         let tries = 0;
         const once = Effect.suspend(() =>
           ++tries < 2
-            ? Effect.fail(new CameraOffline("HTTP 404"))
+            ? Effect.fail(new Error("HTTP 502"))
             : Effect.succeed("frame"),
         );
         const fiber = yield* Effect.forkChild(withRetries(once));
         yield* TestClock.adjust(2_000);
         expect(yield* Fiber.join(fiber)).toBe("frame");
         expect(tries).toBe(2);
+      }),
+    ));
+
+  test("gives up on an offline camera at the first 404 instead of holding a capture slot through 7 s of retries", () =>
+    runTimed(
+      Effect.gen(function* () {
+        let tries = 0;
+        const once = Effect.suspend(() => {
+          tries++;
+          return Effect.fail(new CameraOffline("HTTP 404"));
+        });
+        const fiber = yield* Effect.forkChild(withRetries(once));
+        yield* TestClock.adjust(0);
+        const exit = yield* Fiber.await(fiber);
+        expect(
+          exit._tag === "Failure" &&
+            exit.cause.reasons.some(
+              (reason) =>
+                reason._tag === "Fail" && reason.error instanceof CameraOffline,
+            ),
+        ).toBe(true);
+        expect(tries).toBe(1);
       }),
     ));
 
@@ -126,4 +154,54 @@ describe("withRetries", () => {
         ).toBe(true);
       }),
     ));
+});
+
+const TESTDATA = join(import.meta.dir, "../../testdata");
+
+const recordedHeads = [
+  {
+    file: "segment-baseline-head.bin",
+    codec: "avc1.42001f",
+    nals: [9, 7, 8, 6, 5],
+    ffprobeKeyPacket: { pos: 564, size: 18381 },
+    ffprobeNextPacketPos: 19552,
+  },
+  {
+    file: "segment-main-head.bin",
+    codec: "avc1.4d6020",
+    nals: [9, 7, 8, 5],
+    ffprobeKeyPacket: { pos: 564, size: 33191 },
+    ffprobeNextPacketPos: 34592,
+  },
+];
+
+async function recorded(file: string) {
+  return new Uint8Array(await Bun.file(join(TESTDATA, file)).arrayBuffer());
+}
+
+describe("createKeyframeReader", () => {
+  for (const head of recordedHeads)
+    test(`replays ${head.file}: the first access unit ffprobe reports, ready before the next one is read`, async () => {
+      const bytes = await recorded(head.file);
+      const reader = createKeyframeReader();
+      const chunkSize = 1000;
+      let read = 0;
+      let keyframe = null;
+      while (!keyframe && read < bytes.length) {
+        keyframe = reader.push(bytes.subarray(read, read + chunkSize));
+        read = Math.min(read + chunkSize, bytes.length);
+      }
+      expect(keyframe?.codec).toBe(head.codec);
+      expect(keyframe && nalTypes(keyframe.data)).toEqual(head.nals);
+      expect(keyframe?.data.length).toBe(head.ffprobeKeyPacket.size);
+      expect(read).toBeLessThan(head.ffprobeNextPacketPos + chunkSize);
+      expect(read).toBeLessThan(bytes.length);
+    });
+
+  test("refuses a segment head that ends before any video", async () => {
+    const bytes = await recorded("segment-baseline-head.bin");
+    const reader = createKeyframeReader();
+    expect(reader.push(bytes.subarray(0, 564))).toBeNull();
+    expect(() => reader.end()).toThrow(KeyframeUnavailable);
+  });
 });
