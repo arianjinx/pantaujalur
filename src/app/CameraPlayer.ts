@@ -4,6 +4,8 @@ import { Effect, Schema, Stream } from "effect";
 import * as Queue from "effect/Queue";
 
 import { streamUrl } from "../api/contract";
+import { loadFrames } from "../components/frameStore";
+import { loadHls } from "../components/loadHls";
 import { Camera } from "../domain/types";
 
 export const StreamStatus = Schema.Literals([
@@ -22,8 +24,8 @@ const STATUS_MESSAGE: Record<Exclude<StreamStatus, "playing">, string> = {
 
 export const PlayStream = Mount.makeStream(
   "PlayStream",
-  { args: { streamId: Schema.String } },
-  (video: HTMLVideoElement, { streamId }) =>
+  { args: { streamId: Schema.String, cameraId: Schema.String } },
+  (video: HTMLVideoElement, { streamId, cameraId }) =>
     Stream.callback<StreamStatus>((queue) =>
       Effect.gen(function* () {
         const report = (status: StreamStatus) =>
@@ -33,9 +35,11 @@ export const PlayStream = Mount.makeStream(
         const onWaiting = () => report("loading");
         const onNativeError = () => report("failed");
         let destroyHls = () => {};
+        let lastPhotoUrl: string | null = null;
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             destroyHls();
+            if (lastPhotoUrl) URL.revokeObjectURL(lastPhotoUrl);
             video.removeEventListener("playing", onPlaying);
             video.removeEventListener("waiting", onWaiting);
             video.removeEventListener("error", onNativeError);
@@ -43,10 +47,25 @@ export const PlayStream = Mount.makeStream(
             video.load();
           }),
         );
+        yield* loadFrames([cameraId]).pipe(
+          Effect.map((frames) => frames.get(cameraId)),
+          Effect.tap((frame) =>
+            Effect.sync(() => {
+              if (
+                !frame ||
+                video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+              )
+                return;
+              lastPhotoUrl = URL.createObjectURL(frame.blob);
+              video.poster = lastPhotoUrl;
+            }),
+          ),
+          Effect.forkScoped,
+        );
         video.muted = true;
         video.addEventListener("playing", onPlaying);
         video.addEventListener("waiting", onWaiting);
-        const { default: Hls } = yield* Effect.promise(() => import("hls.js"));
+        const Hls = yield* Effect.promise(loadHls);
         if (Hls.isSupported()) {
           const hls = new Hls();
           destroyHls = () => {
@@ -150,7 +169,10 @@ export const CameraPlayer = Html.component({
                   "data-testid": "camera-video",
                 })
                 .onMount(
-                  PlayStream({ streamId: camera.streamId }).pipe(
+                  PlayStream({
+                    streamId: camera.streamId,
+                    cameraId: camera.id,
+                  }).pipe(
                     Mount.map((status) => Msg.ChangedStreamStatus({ status })),
                   ),
                 ),

@@ -4,6 +4,7 @@ import { Effect, Layer, Schema, Stream } from "effect";
 import * as Queue from "effect/Queue";
 import { AsyncResult } from "effect/reactivity";
 
+import { loadHls } from "../components/loadHls";
 import { camerasAlongRoute } from "../domain/cameras-along-route";
 import {
   Camera,
@@ -46,11 +47,14 @@ import { DrawMap, MapReport } from "./DrawMap";
 import { BUFFER_OPTIONS_M, BufferM, formatKm } from "./format";
 import { PlaceInput } from "./PlaceInput";
 
+const loadCameraWall = () => import("./CameraWall");
+const loadCameraPlayer = () => import("./CameraPlayer");
+
 const CameraWall = Component.lazy("CameraWall", () =>
-  import("./CameraWall").then((module) => module.CameraWall),
+  loadCameraWall().then((module) => module.CameraWall),
 );
 const CameraPlayer = Component.lazy("CameraPlayer", () =>
-  import("./CameraPlayer").then((module) => module.CameraPlayer),
+  loadCameraPlayer().then((module) => module.CameraPlayer),
 );
 
 const PlaceNameInput = Html.ref("PlaceNameInput", "input");
@@ -140,6 +144,25 @@ const LocateUser = Command.make(
         { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
       );
     }),
+);
+
+const untilIdle = Effect.callback<void>((resume) => {
+  const resumeNow = () => resume(Effect.void);
+  if ("requestIdleCallback" in window)
+    requestIdleCallback(resumeNow, { timeout: 2_000 });
+  else setTimeout(resumeNow, 0);
+});
+
+const WarmViewers = Command.make("WarmViewers", { args: {} }, () =>
+  untilIdle.pipe(
+    Effect.andThen(
+      Effect.tryPromise(() =>
+        Promise.all([loadCameraPlayer(), loadCameraWall(), loadHls()]),
+      ),
+    ),
+    Effect.ignore,
+    Effect.as(Component.noop),
+  ),
 );
 
 const StorePlaces = Command.make(
@@ -514,7 +537,7 @@ export const AppNoDeps = AppDef.make({
         return found && origin && destination
           ? changePlaces(
               recordTrip($.model.places, origin, destination, Date.now()),
-            )
+            ).run(WarmViewers.make({}))
           : $.model;
       },
       ClickedTrip: ({ origin, destination }) =>

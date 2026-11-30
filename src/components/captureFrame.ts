@@ -5,6 +5,7 @@ import type { Camera } from "#/domain/types";
 import { streamUrl } from "../api/contract";
 import type { StoredFrame } from "./frameStore";
 import { type Keyframe, KeyframeUnavailable, readKeyframe } from "./keyframe";
+import { loadHls } from "./loadHls";
 import { CameraOffline } from "./snapshotQueue";
 
 export const TIMEOUT_MS = 60_000;
@@ -219,7 +220,7 @@ async function decodeFirstFrame(
   const fromKeyframe = await keyframeSnapshot(segment, signal);
   if (fromKeyframe) return fromKeyframe;
   const single = singleSegmentPlaylist(segment.url, segment.duration);
-  const { default: Hls } = await import("hls.js");
+  const Hls = await loadHls();
   signal.throwIfAborted();
   const video = document.createElement("video");
   video.muted = true;
