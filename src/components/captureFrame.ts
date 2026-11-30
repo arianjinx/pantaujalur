@@ -4,7 +4,13 @@ import type { Camera } from "#/domain/types";
 
 import { streamUrl } from "../api/contract";
 import type { StoredFrame } from "./frameStore";
-import { type Keyframe, KeyframeUnavailable, readKeyframe } from "./keyframe";
+import { KeyframeUnavailable, readKeyframe } from "./keyframe";
+import {
+  canDecodeKeyframes,
+  CodecUnsupported,
+  encodeJpeg,
+  keyframeJpeg,
+} from "./keyframeImage";
 import { loadHls } from "./loadHls";
 import { CameraOffline } from "./snapshotQueue";
 
@@ -13,9 +19,6 @@ export const TIMEOUT_MS = 60_000;
 export const RETRY_DELAYS_MS = [2_000, 5_000] as const;
 export const PLAYLIST_TIMEOUT_MS = 15_000;
 const SEGMENT_TIMEOUT_MS = 20_000;
-const MAX_WIDTH = 640;
-const JPEG_QUALITY = 0.75;
-
 const MIN_SEGMENT_S = 1;
 
 const ONE_TRY = {
@@ -28,8 +31,6 @@ const ONE_TRY = {
 };
 
 export class CaptureTimedOut extends Error {}
-
-class CodecUnsupported extends KeyframeUnavailable {}
 
 type Segment = { url: string; duration: number; ended: boolean };
 
@@ -136,7 +137,7 @@ const fetchPlaylist = (camera: Camera) =>
     return playlist;
   });
 
-let keyframeDecoding = typeof VideoDecoder === "function";
+let keyframeDecoding = canDecodeKeyframes();
 
 async function keyframeSnapshot(
   segment: Segment,
@@ -151,12 +152,7 @@ async function keyframeSnapshot(
     throw new Error(`HTTP ${response.status}`);
   }
   try {
-    const frame = await decodeKeyframe(await readKeyframe(response.body));
-    try {
-      return await encodeJpeg(frame, frame.displayWidth, frame.displayHeight);
-    } finally {
-      frame.close();
-    }
+    return await keyframeJpeg(await readKeyframe(response.body));
   } catch (error) {
     signal.throwIfAborted();
     if (!(error instanceof KeyframeUnavailable)) throw error;
@@ -164,53 +160,6 @@ async function keyframeSnapshot(
     if (error instanceof CodecUnsupported) keyframeDecoding = false;
     return null;
   }
-}
-
-async function decodeKeyframe({ codec, data }: Keyframe): Promise<VideoFrame> {
-  const config = { codec, optimizeForLatency: true };
-  const { supported } = await VideoDecoder.isConfigSupported(config);
-  if (!supported) throw new CodecUnsupported(`Cannot decode ${codec}`);
-  const frames: VideoFrame[] = [];
-  let failure: unknown = null;
-  const decoder = new VideoDecoder({
-    output: (frame) => frames.push(frame),
-    error: (error) => {
-      failure = error;
-    },
-  });
-  try {
-    decoder.configure(config);
-    decoder.decode(new EncodedVideoChunk({ type: "key", timestamp: 0, data }));
-    await decoder.flush();
-  } catch (error) {
-    failure ??= error;
-  } finally {
-    if (decoder.state !== "closed") decoder.close();
-  }
-  const [frame, ...extra] = frames;
-  for (const other of extra) other.close();
-  if (failure !== null || !frame) {
-    frame?.close();
-    throw new KeyframeUnavailable(String(failure ?? "No frame decoded"));
-  }
-  return frame;
-}
-
-async function encodeJpeg(
-  source: CanvasImageSource,
-  width: number,
-  height: number,
-): Promise<Blob> {
-  const scale = Math.min(1, MAX_WIDTH / width);
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  canvas.getContext("2d")?.drawImage(source, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, "image/jpeg", JPEG_QUALITY),
-  );
-  if (!blob) throw new Error("The frame could not be encoded");
-  return blob;
 }
 
 async function decodeFirstFrame(
