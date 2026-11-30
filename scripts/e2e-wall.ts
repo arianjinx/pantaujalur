@@ -123,6 +123,10 @@ function watchStreams(page: Page) {
     if (entry.kind === "frame" && entry.status === 200)
       entry.ended = response?.headers()["x-frame-ended-at"] !== undefined;
   };
+  page.on("response", (response) => {
+    const entry = byRequest.get(response.request());
+    if (entry) entry.status = response.status();
+  });
   page.on("requestfinished", (request) => void finish(request));
   page.on("requestfailed", (request) => {
     const entry = byRequest.get(request);
