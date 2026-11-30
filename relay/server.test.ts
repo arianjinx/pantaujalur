@@ -6,7 +6,7 @@ const SECRET = "s".repeat(64);
 const realFetch = globalThis.fetch;
 let upstreamRequests: Request[] = [];
 
-globalThis.fetch = mock(
+const upstreamFetch = mock(
   async (input: string | URL | Request, init?: RequestInit) => {
     upstreamRequests.push(new Request(input, init));
     return new Response("upstream body", {
@@ -21,6 +21,7 @@ globalThis.fetch = mock(
     });
   },
 ) as unknown as typeof fetch;
+globalThis.fetch = upstreamFetch;
 
 afterAll(() => {
   globalThis.fetch = realFetch;
@@ -114,6 +115,29 @@ describe("relay", () => {
       "https://cctv.malangkota.go.id/cctv-stream/streams/1234.m3u8",
       "https://cctv.malangkota.go.id/cctv-stream/streams/1234_0p0870.ts",
     ]);
+  });
+
+  test("forwards a segment's byte range and returns the city's 206 with its Content-Range", async () => {
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        upstreamRequests.push(new Request(input, init));
+        return new Response("partial", {
+          status: 206,
+          headers: {
+            "Content-Type": "video/mp2t",
+            "Content-Range": "bytes 0-65535/183488",
+          },
+        });
+      },
+    ) as unknown as typeof fetch;
+    const response = await send("/cctv-stream/streams/1234_0p0870.ts", {
+      headers: { Range: "bytes=0-65535" },
+    });
+    globalThis.fetch = upstreamFetch;
+    expect(upstreamRequests[0]?.headers.get("Range")).toBe("bytes=0-65535");
+    expect(response.status).toBe(206);
+    expect(response.headers.get("Content-Range")).toBe("bytes 0-65535/183488");
+    expect(await response.text()).toBe("partial");
   });
 
   test("accepts the same stream names as the app's stream proxy", async () => {

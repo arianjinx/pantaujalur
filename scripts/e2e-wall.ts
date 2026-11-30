@@ -6,7 +6,10 @@ import {
   chromium,
   type Page,
   type Request,
+  type Route,
 } from "playwright";
+
+import { HELD_FRAME_MS } from "../src/api/contract";
 
 const BASE_URL = process.env.BASE_URL ?? "http://localhost:1337";
 const CHANNEL = process.env.BROWSER_CHANNEL ?? "chrome";
@@ -18,6 +21,13 @@ const MAX_CAPTURES = 3;
 
 const MAX_ATTEMPTS = 3;
 const SNAPSHOT_TIMEOUT_MS = 60_000;
+
+function heldFor(ms: number) {
+  return async (route: Route) => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await route.continue().catch(() => {});
+  };
+}
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FAILED: ${message}`);
@@ -60,7 +70,9 @@ async function planRoute(page: Page) {
 type StreamRequest = {
   url: string;
   stream: string;
+  kind: "frame" | "playlist" | "segment";
   playlist: boolean;
+  attempt: boolean;
   start: number;
   end?: number;
   bytes: number;
@@ -74,12 +86,25 @@ function watchStreams(page: Page) {
   const byRequest = new Map<Request, StreamRequest>();
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
-    if (!path.startsWith("/api/stream/")) return;
-    const file = path.slice("/api/stream/".length);
+    const frame = path.startsWith("/api/frame/");
+    if (!frame && !path.startsWith("/api/stream/")) return;
+    const file = path.slice(
+      frame ? "/api/frame/".length : "/api/stream/".length,
+    );
+    const stream = file.split(/[_.]/)[0];
+    const kind = frame
+      ? "frame"
+      : file.endsWith(".m3u8")
+        ? "playlist"
+        : "segment";
+    const previous = log.filter((e) => e.stream === stream).pop();
     const entry: StreamRequest = {
       url: path,
-      stream: file.split(/[_.]/)[0],
-      playlist: file.endsWith(".m3u8"),
+      stream,
+      kind,
+      playlist: kind === "playlist",
+      attempt:
+        kind === "frame" || (kind === "playlist" && previous?.kind !== "frame"),
       start: Date.now(),
       bytes: 0,
     };
@@ -95,6 +120,8 @@ function watchStreams(page: Page) {
     entry.bytes = (await request.sizes()).responseBodySize;
     if (entry.playlist && entry.status === 200)
       entry.ended = (await response?.text())?.includes("#EXT-X-ENDLIST");
+    if (entry.kind === "frame" && entry.status === 200)
+      entry.ended = response?.headers()["x-frame-ended-at"] !== undefined;
   };
   page.on("requestfinished", (request) => void finish(request));
   page.on("requestfailed", (request) => {
@@ -106,8 +133,10 @@ function watchStreams(page: Page) {
       const entries = log.slice(mark);
       return {
         entries,
-        playlists: entries.filter((e) => e.playlist).length,
-        segments: entries.filter((e) => !e.playlist).length,
+        attempts: entries.filter((e) => e.attempt).length,
+        frames: entries.filter((e) => e.kind === "frame").length,
+        playlists: entries.filter((e) => e.kind === "playlist").length,
+        segments: entries.filter((e) => e.kind === "segment").length,
         bytes: entries.reduce((n, e) => n + e.bytes, 0),
         streams: new Set(entries.map((e) => e.stream)).size,
 
@@ -117,7 +146,9 @@ function watchStreams(page: Page) {
     mark: () => log.length,
 
     verdict(stream: string) {
-      const last = log.filter((e) => e.playlist && e.stream === stream).pop();
+      const last = log
+        .filter((e) => e.kind !== "segment" && e.stream === stream)
+        .pop();
       if (!last || last.status === undefined) return "unrequested";
       if (last.status !== 200) return `HTTP ${last.status}`;
       return last.ended ? "ended" : "live";
@@ -423,7 +454,11 @@ async function desktop(browser: Browser) {
     `   one wall open: ${total} cameras in ${(allMs / 1000).toFixed(1)} s; playlists ${JSON.stringify(Object.fromEntries(verdicts))}; ${captured.length} captured, ${total - captured.length} offline`,
   );
   console.log(
-    `   /api/stream/ for one wall open: ${open.playlists} playlists + ${open.segments} segments = ${kb(open.bytes)} (${open.bytes} bytes) over ${open.streams} streams`,
+    `   one wall open: ${open.frames} /api/frame/ + ${open.playlists} playlists + ${open.segments} segments = ${kb(open.bytes)} (${open.bytes} bytes) over ${open.streams} streams`,
+  );
+  check(
+    open.frames > 0 && open.attempts === open.frames,
+    `wall captures ask /api/frame/ first: ${open.frames} frame requests, ${open.playlists} playlist fallbacks`,
   );
   check(
     captured.length > 0 &&
@@ -440,8 +475,8 @@ async function desktop(browser: Browser) {
     "no <video> element on the wall at rest",
   );
   check(
-    open.playlists <= total * MAX_ATTEMPTS,
-    `${open.playlists} playlist requests for ${total} cameras (at most ${MAX_ATTEMPTS} attempts each)`,
+    open.attempts <= total * MAX_ATTEMPTS,
+    `${open.attempts} capture attempts for ${total} cameras (at most ${MAX_ATTEMPTS} attempts each)`,
   );
   const peakInFlight = await maxInFlight();
   check(
@@ -498,7 +533,7 @@ async function desktop(browser: Browser) {
     `the last page dot shows the camera farthest along the route: #${farthest.order} "${farthest.name}" at km ${(farthest.alongM / 1000).toFixed(2)}`,
   );
   check(
-    streams.since(pagingMark).playlists === 0,
+    streams.since(pagingMark).attempts === 0,
     "paging captures nothing new; snapshots refresh only on request",
   );
 
@@ -524,6 +559,9 @@ async function desktop(browser: Browser) {
   const tile = page.locator(
     `[data-testid="wall-tile"][data-order="${capturedTile.order}"]`,
   );
+  const frameHeldMs =
+    Date.parse(capturedTile.capturedAt ?? "") + HELD_FRAME_MS - Date.now();
+  if (frameHeldMs > 0) await page.waitForTimeout(frameHeldMs);
   const refreshMark = streams.mark();
   await tile.getByRole("button", { name: /^Refresh the snapshot/ }).click();
   const during = await tile.evaluate((el) => ({
@@ -559,8 +597,10 @@ async function desktop(browser: Browser) {
   );
   const refresh = streams.since(refreshMark);
   console.log(
-    `   one tile refresh: ${refresh.playlists} playlist + ${refresh.segments} segments = ${kb(refresh.bytes)}`,
+    `   one tile refresh: ${refresh.frames} frame + ${refresh.playlists} playlist + ${refresh.segments} segments = ${kb(refresh.bytes)}`,
   );
+
+  const liveMark = streams.mark();
 
   await tile.getByRole("button", { name: /^Watch camera .* live/ }).click();
   const player = page.getByRole("dialog", { name: /^Live camera/ });
@@ -571,6 +611,11 @@ async function desktop(browser: Browser) {
   );
   const evidence = await waitForLiveVideo(page, 25_000);
   check(evidence, `the live player plays ${JSON.stringify(evidence)}`);
+  const live = streams.since(liveMark);
+  check(
+    live.playlists > 0 && live.segments > 0 && live.frames === 0,
+    `the live player streams through /api/stream/: ${live.playlists} playlists + ${live.segments} segments, ${live.frames} frame requests`,
+  );
   await page.keyboard.press("Escape");
   await player.waitFor({ state: "detached" });
   check(
@@ -606,21 +651,21 @@ async function desktop(browser: Browser) {
     await waitForAllSettled(page, total);
     const cost = streams.since(mark);
     const forCached = cost.entries.filter(
-      (e) => e.playlist && cachedStreams.has(e.stream),
+      (e) => e.attempt && cachedStreams.has(e.stream),
     ).length;
     console.log(
-      `   ${label}: ${cost.playlists} playlists + ${cost.segments} segments = ${kb(cost.bytes)} (${cost.bytes} bytes); the ${total - cachedStreams.size} offline cameras wait out their 5 minutes`,
+      `   ${label}: ${cost.frames} frames + ${cost.playlists} playlists + ${cost.segments} segments = ${kb(cost.bytes)} (${cost.bytes} bytes); the ${total - cachedStreams.size} offline cameras wait out their 5 minutes`,
     );
     check(
       forCached === 0 &&
-        cost.playlists === 0 &&
+        cost.attempts === 0 &&
         shownMs < 2000 &&
         cached.every(
           (t) =>
             shownTiles.find((s) => s.order === t.order)?.capturedAt ===
             t.capturedAt,
         ),
-      `${label}: all ${cached.length} cached frames show in ${shownMs} ms, with the same capture times, and ${cost.playlists} playlist requests in total`,
+      `${label}: all ${cached.length} cached frames show in ${shownMs} ms, with the same capture times, and ${cost.attempts} capture requests in total`,
     );
     return cost;
   };
@@ -648,8 +693,8 @@ async function desktop(browser: Browser) {
   check(
     (await maxInFlightAfterReload()) === MAX_CAPTURES &&
       again.peak.count <= MAX_CAPTURES &&
-      again.playlists <= total * MAX_ATTEMPTS,
-    `Refresh all recaptures every camera through the same throttle: ${again.playlists} playlists + ${again.segments} segments = ${kb(again.bytes)}, peak ${again.peak.count} streams (${again.peak.detail})`,
+      again.attempts <= total * MAX_ATTEMPTS,
+    `Refresh all recaptures every camera through the same throttle: ${again.attempts} attempts, ${again.frames} frames + ${again.playlists} playlists + ${again.segments} segments = ${kb(again.bytes)}, peak ${again.peak.count} streams (${again.peak.detail})`,
   );
 
   await page.keyboard.press("Escape");
@@ -690,6 +735,8 @@ async function phone(browser: Browser) {
   page.on("pageerror", (error) => pageErrors.push(error.message));
   const streams = watchStreams(page);
   await page.clock.install();
+  const slowFrames = heldFor(400);
+  await page.route("**/api/frame/**", slowFrames);
   await planRoute(page);
   const openButton = page.getByRole("button", {
     name: /^Watch all cameras on this route/,
@@ -759,6 +806,7 @@ async function phone(browser: Browser) {
       startedAfter.slice(0, expected.length).join() === expected.join(),
     `jumping to page ${jumpTo + 1} captures its ${expected.length} waiting cameras next, ahead of the pages before it`,
   );
+  await page.unroute("**/api/frame/**", slowFrames);
 
   await waitForAllSettled(page, tiles.length);
   const showcase = mostCaptured(await readTiles(page));
@@ -809,10 +857,10 @@ async function phone(browser: Browser) {
   check(
     staleBadges > 0 &&
       before.every((t) =>
-        recaptured.entries.some((e) => e.playlist && e.stream === t.stream),
+        recaptured.entries.some((e) => e.attempt && e.stream === t.stream),
       ) &&
       renewed.length > 0,
-    `16 minutes later, the open wall marks ${staleBadges} frames "Stale" and asks for all ${before.length} again; ${renewed.length} came back newer (${recaptured.playlists} playlists, ${kb(recaptured.bytes)})`,
+    `16 minutes later, the open wall marks ${staleBadges} frames "Stale" and asks for all ${before.length} again; ${renewed.length} came back newer (${recaptured.attempts} capture requests, ${kb(recaptured.bytes)})`,
   );
   await page.getByRole("button", { name: "Close" }).click();
   await wall.waitFor({ state: "detached" });
@@ -841,6 +889,8 @@ async function edgeCases(browser: Browser) {
   });
   const wall = page.getByTestId("camera-wall");
 
+  const heldFrames = heldFor(2000);
+  await page.route("**/api/frame/**", heldFrames);
   await openButton.click();
   await wall.waitFor();
   await page.waitForFunction(
@@ -858,18 +908,20 @@ async function edgeCases(browser: Browser) {
   const closedMark = streams.mark();
   await page.waitForTimeout(3000);
   const afterClose = streams.since(closedMark);
+  await page.unroute("**/api/frame/**", heldFrames);
   const beyond = afterClose.entries.filter((e) => !finishing.has(e.stream));
   check(
     beyond.length === 0,
     `closing the wall mid-capture starts nothing new, the captures in flight finish: ${afterClose.entries.length} stream requests in the 3 s after close, ${beyond.length} for other cameras`,
   );
 
-  await page.route("**/api/stream/**", (route) =>
+  const failingProxy = (route: Route) =>
     route.fulfill({
       status: 502,
       body: "Could not open a CCTV session: HTTP 403, server cloudflare",
-    }),
-  );
+    });
+  await page.route("**/api/stream/**", failingProxy);
+  await page.route("**/api/frame/**", failingProxy);
   await openButton.click();
   await wall.waitFor();
   await page.getByRole("button", { name: "Refresh all" }).click();
@@ -886,6 +938,7 @@ async function edgeCases(browser: Browser) {
     `a proxy answering 502 leaves every tile at "No signal" after Refresh all and its retries, with no spinner: ${failed.map((t) => `#${t.order} ${t.snapshot}`).join(", ")}`,
   );
   await page.unroute("**/api/stream/**");
+  await page.unroute("**/api/frame/**");
   await page.getByRole("button", { name: "Close" }).click();
   await wall.waitFor({ state: "detached" });
 
@@ -919,18 +972,14 @@ async function intentAndPause(browser: Browser) {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   const streams = watchStreams(page);
-  const frames: string[] = [];
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname.startsWith("/api/frame"))
-      frames.push(request.url());
-  });
   await planRoute(page);
   await page.waitForTimeout(5000);
   const closed = streams.since(0);
   check(
-    closed.entries.length === 0 && frames.length === 0,
-    `a route on screen with the wall closed asks the city for nothing: ${closed.entries.length} /api/stream and ${frames.length} /api/frame requests in 5 s`,
+    closed.entries.length === 0,
+    `a route on screen with the wall closed asks the city for nothing: ${closed.entries.length} /api/frame and /api/stream requests in 5 s`,
   );
+  await page.route("**/api/frame/**", heldFor(600));
 
   const openButton = page.getByRole("button", {
     name: /^Watch all cameras on this route/,

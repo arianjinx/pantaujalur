@@ -1,6 +1,6 @@
 import { cctvFetch, SESSION_REJECTED, withCctvSession } from "./cctv-session";
 
-const STREAM_FILE = /^\d{1,40}(?:_[0-9p]{1,20})?\.(?:m3u8|ts)$/;
+export const STREAM_FILE = /^\d{1,40}(?:_[0-9p]{1,20})?\.(?:m3u8|ts)$/;
 
 export async function streamFile(file: string): Promise<Response> {
   if (!STREAM_FILE.test(file)) {

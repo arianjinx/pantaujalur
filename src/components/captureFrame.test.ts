@@ -6,6 +6,7 @@ import { TestClock } from "effect/testing";
 
 import {
   CaptureTimedOut,
+  frameTimes,
   newestSegmentPlaylist,
   RETRY_DELAYS_MS,
   TIMEOUT_MS,
@@ -69,6 +70,34 @@ describe("newestSegmentPlaylist", () => {
     expect(() => newestSegmentPlaylist("#EXTM3U\n", BASE)).toThrow(
       CameraOffline,
     );
+  });
+});
+
+describe("frameTimes", () => {
+  const serverNow = Date.parse("Mon, 30 Nov 2026 03:36:58 GMT");
+  const headers = (extra: Record<string, string>) =>
+    new Headers({ Date: new Date(serverNow).toUTCString(), ...extra });
+
+  test("dates a frame on the device's clock, so a device 20 min ahead does not see a 5 s old frame as stale", () => {
+    const deviceNow = serverNow + 20 * 60_000;
+    const times = frameTimes(
+      headers({
+        "X-Frame-Captured-At": String(serverNow - 5_000),
+        "X-Frame-Ended-At": String(serverNow - 60_000),
+      }),
+      deviceNow,
+    );
+    expect(times.capturedAt.getTime()).toBe(deviceNow - 5_000);
+    expect(times.endedAt?.getTime()).toBe(deviceNow - 60_000);
+  });
+
+  test("a live frame has no end, and a frame never dates after its arrival", () => {
+    const times = frameTimes(
+      headers({ "X-Frame-Captured-At": String(serverNow + 900) }),
+      serverNow,
+    );
+    expect(times.capturedAt.getTime()).toBe(serverNow);
+    expect(times.endedAt).toBeUndefined();
   });
 });
 

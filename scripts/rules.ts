@@ -25,6 +25,7 @@ const ALLOWED_TESTS = new Set([
   "src/gmaps/gmaps-link.test.ts",
   "src/places/places-store.test.ts",
   "src/server/cctv-session.test.ts",
+  "src/server/frame.test.ts",
 ]);
 
 const files = Bun.spawnSync(["git", "ls-files", "-co", "--exclude-standard"], {

@@ -27,6 +27,10 @@ export const MapsLinkQuery = Schema.Struct({
 });
 
 export const StreamParams = Schema.Struct({ file: Schema.String });
+export const FrameParams = Schema.Struct({ streamId: Schema.String });
+export const FrameQuery = Schema.Struct({
+  fresh: Schema.optional(Schema.String),
+});
 
 export const Cameras = Schema.Array(Camera);
 export const Places = Schema.Array(Place);
@@ -52,8 +56,16 @@ export const API = {
   pointLabel: "/api/point-label",
   mapsPlace: "/api/maps-place",
   stream: "/api/stream",
+  frame: "/api/frame",
 } as const;
 
 export function streamUrl(streamId: string) {
   return `${API.stream}/${streamId}.m3u8`;
+}
+
+export const SHARED_FRAME_MS = 60_000;
+export const HELD_FRAME_MS = 10_000;
+
+export function frameUrl(streamId: string, fresh = false) {
+  return `${API.frame}/${streamId}${fresh ? "?fresh=1" : ""}`;
 }

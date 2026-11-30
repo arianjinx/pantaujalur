@@ -4,6 +4,7 @@ const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 const SESSION_MAX_AGE_MS = 50 * 60 * 1000;
+const SESSION_TIMEOUT_MS = 15_000;
 
 type Session = { cookie: string; createdAt: number };
 
@@ -38,6 +39,7 @@ export async function cctvFetch(
 async function openSession(): Promise<Session> {
   const response = await cctvFetch("/sebaran-cctv", {
     headers: { "User-Agent": BROWSER_USER_AGENT },
+    signal: AbortSignal.timeout(SESSION_TIMEOUT_MS),
   }).catch((error: unknown) => {
     throw new CctvUnavailable(
       `Could not reach the CCTV server: ${String(error)}`,

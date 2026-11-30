@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 
@@ -6,6 +6,7 @@ import { API, NoRoute, Unavailable } from "../api/contract";
 import { PantauApi } from "../api/PantauApi";
 import { getCameras } from "../server/cctv-cameras";
 import { CctvUnavailable } from "../server/cctv-session";
+import { streamFrame } from "../server/frame";
 import {
   describePoint,
   fastestDrivingRoute,
@@ -33,6 +34,11 @@ const upstream = <A>(run: () => Promise<A>) =>
     catch: (error) => new Unavailable({ message: message(error) }),
   });
 
+class WorkerContext extends Context.Service<
+  WorkerContext,
+  { waitUntil(promise: Promise<unknown>): void }
+>()("worker/WorkerContext") {}
+
 const CityLive = HttpApiBuilder.group(PantauApi, "city", (handlers) =>
   handlers
     .handle("cameras", () => city(getCameras))
@@ -40,6 +46,20 @@ const CityLive = HttpApiBuilder.group(PantauApi, "city", (handlers) =>
       city(() => streamFile(params.file)).pipe(
         Effect.map(HttpServerResponse.fromWeb),
       ),
+    )
+    .handle("frame", ({ params, query, request }) =>
+      Effect.gen(function* () {
+        const worker = yield* WorkerContext;
+        const response = yield* city(() =>
+          streamFrame({
+            streamId: params.streamId,
+            fresh: query.fresh === "1",
+            origin: new URL(request.originalUrl, "http://localhost").origin,
+            waitUntil: (promise) => worker.waitUntil(promise),
+          }),
+        );
+        return HttpServerResponse.fromWeb(response);
+      }),
     ),
 );
 
@@ -79,8 +99,11 @@ const BROWSER_CACHE: Partial<Record<string, string>> = {
   [API.pointLabel]: `public, max-age=${DAY_S}`,
 };
 
-async function withBrowserCache(request: Request): Promise<Response> {
-  const response = await handler(request);
+async function withBrowserCache(
+  request: Request,
+  context: Context.Context<WorkerContext>,
+): Promise<Response> {
+  const response = await handler(request, context);
   const policy = BROWSER_CACHE[new URL(request.url).pathname];
   if (
     request.method !== "GET" ||
@@ -98,5 +121,15 @@ async function withBrowserCache(request: Request): Promise<Response> {
 }
 
 export default {
-  fetch: withBrowserCache,
+  fetch: (
+    request: Request,
+    _env: unknown,
+    ctx: { waitUntil(promise: Promise<unknown>): void },
+  ) =>
+    withBrowserCache(
+      request,
+      Context.make(WorkerContext, {
+        waitUntil: (promise) => ctx.waitUntil(promise),
+      }),
+    ),
 };

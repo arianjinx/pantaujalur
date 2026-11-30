@@ -2,9 +2,10 @@ import { Clock, Effect } from "effect";
 
 import type { Camera } from "#/domain/types";
 
-import { streamUrl } from "../api/contract";
+import { frameUrl, streamUrl } from "../api/contract";
+import { newestSegmentEntry } from "../api/playlist";
 import type { StoredFrame } from "./frameStore";
-import { KeyframeUnavailable, readKeyframe } from "./keyframe";
+import { KeyframeUnavailable } from "./keyframe";
 import {
   canDecodeKeyframes,
   CodecUnsupported,
@@ -18,8 +19,7 @@ export const TIMEOUT_MS = 60_000;
 
 export const RETRY_DELAYS_MS = [2_000, 5_000] as const;
 export const PLAYLIST_TIMEOUT_MS = 15_000;
-const SEGMENT_TIMEOUT_MS = 20_000;
-const MIN_SEGMENT_S = 1;
+const FRAME_TIMEOUT_MS = 25_000;
 
 const ONE_TRY = {
   default: {
@@ -35,22 +35,12 @@ export class CaptureTimedOut extends Error {}
 type Segment = { url: string; duration: number; ended: boolean };
 
 export function newestSegment(playlist: string, base: string): Segment {
-  let newest: { duration: number; uri: string } | null = null;
-  let duration: number | null = null;
-  for (const line of playlist.split(/\r?\n/).map((l) => l.trim())) {
-    if (line.startsWith("#EXTINF:"))
-      duration = Number.parseFloat(line.slice("#EXTINF:".length));
-    else if (line && !line.startsWith("#") && duration !== null) {
-      if (duration >= MIN_SEGMENT_S || !newest)
-        newest = { duration, uri: line };
-      duration = null;
-    }
-  }
+  const newest = newestSegmentEntry(playlist);
   if (!newest) throw new CameraOffline("The playlist lists no segment");
   return {
     url: new URL(newest.uri, base).href,
     duration: newest.duration,
-    ended: playlist.includes("#EXT-X-ENDLIST"),
+    ended: newest.ended,
   };
 }
 
@@ -139,23 +129,59 @@ const fetchPlaylist = (camera: Camera) =>
 
 let keyframeDecoding = canDecodeKeyframes();
 
-async function keyframeSnapshot(
-  segment: Segment,
+export type CaptureOptions = { fresh?: boolean };
+
+export function frameTimes(headers: Headers, receivedAt: number) {
+  const serverNow = Date.parse(headers.get("Date") ?? "");
+  const skew = Number.isNaN(serverNow) ? 0 : receivedAt - serverNow;
+  const onDevice = (name: string) => {
+    const value = headers.get(name);
+    const at = value === null ? Number.NaN : Number(value);
+    return Number.isFinite(at) ? new Date(at + skew) : undefined;
+  };
+  const captured = onDevice("X-Frame-Captured-At");
+  const endedAt = onDevice("X-Frame-Ended-At");
+  const capturedAt = new Date(
+    Math.min(receivedAt, captured?.getTime() ?? receivedAt),
+  );
+  return { capturedAt, ...(endedAt ? { endedAt } : {}) };
+}
+
+async function serverKeyframe(
+  camera: Camera,
+  fresh: boolean,
   signal: AbortSignal,
-): Promise<Blob | null> {
+): Promise<StoredFrame | null> {
   if (!keyframeDecoding) return null;
-  const response = await fetch(segment.url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(SEGMENT_TIMEOUT_MS)]),
+  const response = await fetch(frameUrl(camera.streamId, fresh), {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(FRAME_TIMEOUT_MS)]),
   });
-  if (!response.ok || !response.body) {
+  if (response.status === 404) {
+    await response.body?.cancel();
+    throw new CameraOffline("HTTP 404");
+  }
+  if (response.status === 422) {
+    await response.body?.cancel();
+    console.info("The segment has no keyframe, using the player");
+    return null;
+  }
+  if (!response.ok) {
     await response.body?.cancel();
     throw new Error(`HTTP ${response.status}`);
   }
+  const codec = response.headers.get("X-Frame-Codec") ?? "";
+  const data = new Uint8Array(await response.arrayBuffer());
+  const times = frameTimes(response.headers, Date.now());
   try {
-    return await keyframeJpeg(await readKeyframe(response.body));
+    const blob = await keyframeJpeg({ codec, data });
+    return { blob, ...times };
   } catch (error) {
     signal.throwIfAborted();
-    if (!(error instanceof KeyframeUnavailable)) throw error;
+    if (
+      !(error instanceof KeyframeUnavailable) &&
+      !(error instanceof TypeError)
+    )
+      throw error;
     console.info("Decoding the keyframe failed, using the player:", error);
     if (error instanceof CodecUnsupported) keyframeDecoding = false;
     return null;
@@ -166,8 +192,6 @@ async function decodeFirstFrame(
   { src, segment }: Playlist,
   signal: AbortSignal,
 ): Promise<Blob> {
-  const fromKeyframe = await keyframeSnapshot(segment, signal);
-  if (fromKeyframe) return fromKeyframe;
   const single = singleSegmentPlaylist(segment.url, segment.duration);
   const Hls = await loadHls();
   signal.throwIfAborted();
@@ -228,7 +252,7 @@ async function decodeFirstFrame(
   }
 }
 
-const captureOnce = (camera: Camera) =>
+const captureFromPlaylist = (camera: Camera) =>
   Effect.gen(function* () {
     const playlist = yield* fetchPlaylist(camera);
     const blob = yield* Effect.tryPromise({
@@ -243,8 +267,17 @@ const captureOnce = (camera: Camera) =>
     return frame;
   });
 
-export const captureFrame = (camera: Camera) =>
-  withRetries(captureOnce(camera)).pipe(
+const captureOnce = (camera: Camera, fresh: boolean) =>
+  Effect.gen(function* () {
+    const fromServer = yield* Effect.tryPromise({
+      try: (signal) => serverKeyframe(camera, fresh, signal),
+      catch: (error) => error,
+    });
+    return fromServer ?? (yield* captureFromPlaylist(camera));
+  });
+
+export const captureFrame = (camera: Camera, options: CaptureOptions = {}) =>
+  withRetries(captureOnce(camera, options.fresh === true)).pipe(
     Effect.annotateLogs("streamId", camera.streamId),
   );
 

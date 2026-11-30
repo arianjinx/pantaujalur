@@ -4,9 +4,15 @@ const CITY_ORIGIN = "https://cctv.malangkota.go.id";
 const STREAM_PREFIX = "/cctv-stream/streams/";
 
 export const STREAM_FILE = /^\d{1,40}(?:_[0-9p]{1,20})?\.(?:m3u8|ts)$/;
-const FORWARDED_HEADERS = ["Cookie", "User-Agent", "Referer", "Content-Type"];
+const FORWARDED_HEADERS = [
+  "Cookie",
+  "User-Agent",
+  "Referer",
+  "Content-Type",
+  "Range",
+];
 
-const RETURNED_HEADERS = ["Content-Type", "Last-Modified"];
+const RETURNED_HEADERS = ["Content-Type", "Last-Modified", "Content-Range"];
 const UPSTREAM_TIMEOUT_MS = 15_000;
 
 function isAllowed(method: string, path: string): boolean {

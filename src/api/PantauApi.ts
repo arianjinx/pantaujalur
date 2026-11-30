@@ -8,6 +8,8 @@ import {
 import {
   API,
   Cameras,
+  FrameParams,
+  FrameQuery,
   MapsLinkQuery,
   NoRoute,
   Place,
@@ -32,6 +34,14 @@ export const PantauApi = HttpApi.make("pantaujalur").add(
     .add(
       HttpApiEndpoint.get("stream", `${API.stream}/:file`, {
         params: StreamParams,
+        success: HttpApiSchema.StreamUint8Array(),
+        error: Unavailable,
+      }),
+    )
+    .add(
+      HttpApiEndpoint.get("frame", `${API.frame}/:streamId`, {
+        params: FrameParams,
+        query: FrameQuery,
         success: HttpApiSchema.StreamUint8Array(),
         error: Unavailable,
       }),
