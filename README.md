@@ -40,16 +40,22 @@ You need:
 5. Select a camera in the list or on the map to watch it live.
 6. Select **Watch all cameras on this route (40)** to open the wall: one photo per camera, ordered from your start to your destination. **▶ Live** on a tile plays that camera.
 
-The wall shows photos, not video. A wall costs the city one playlist and one short segment per camera, not a stream per tile. It captures at most three photos at once, the visible page first. Photos stay in your browser's IndexedDB, so the wall shows them again at once after a reload. A photo is captured again when it is 15 minutes old, or when you tap it. A stream that has stopped shows its last photo under **Last seen**. A camera with no stream shows **No signal**, and the wall asks again after 5 minutes.
+The wall shows photos, not video. For each camera, it reads the playlist and then the newest segment, only as far as the first full frame. It stops the download there and turns that frame into the photo. A wall costs the city one playlist and the start of one short segment per camera, not a stream per tile.
+
+The wall captures at most three photos at once, the visible page first. We timed it on 30 November 2026, on a Mac with a fast connection, for the trip from Stasiun Malang to Universitas Brawijaya. The first page was ready in about 1 second, and all 40 cameras in about 3.5 seconds. A slower connection takes longer.
+
+The browser decodes the frame with WebCodecs `VideoDecoder`. A browser without it, or one that cannot decode the stream's codec, uses hls.js instead, which is slower.
+
+Photos stay in your browser's IndexedDB, so the wall shows them again at once after a reload. A photo is captured again when it is 15 minutes old, or when you tap it. A stream that has stopped shows its last photo under **Last seen**. A camera with no stream shows **No signal** as soon as the city says so, and the wall asks again after 5 minutes.
 
 The app keeps your last eight trips under **Your trips**. You can save a place as Home, Work, School or a name of your own. Trips and saved places stay in your browser's `localStorage`.
 
-`bun run e2e` drives the same trip in Chrome. Here is its output on 26 November 2026, with the screenshot lines and the player's details cut:
+`bun run e2e` drives the same trip in Chrome. Here is its output on 30 November 2026, with the screenshot lines and the player's details cut:
 
 ```text
 ok - map rendered on the client
    origin: Stasiun Malang Bangunan Baru, Jalan Panglima Besar Sudirman, RW 07 KEL. KESATRIAN, KOTA MALANG
-   destination: Universitas Brawijaya, Jalan Taman Cibogo, 06, Kel Penanggungan
+   destination: Universitas Brawijaya, Jalan Bunga Andong Barat, Jatimulyo, Kota Malang
 ok - route found: 6.8 km · 9 min by car
 ok - route polyline drawn on the map
 ok - 40 cameras listed along the route
@@ -126,6 +132,7 @@ In the prod deploy, the Worker gets `CCTV_UPSTREAM_URL` from `RELAY_HOSTNAME`.
 | `bun run e2e`         | Drives the app in headless Chrome from a search to a playing camera                                        |
 | `bun run e2e:wall`    | Drives the camera wall at desktop and phone sizes                                                          |
 | `bun run e2e:places`  | Drives saved places and trips at phone size                                                                |
+| `bun run supply`      | Checks the supply chain: exact pins, no install scripts, and only pinned packages run with `bunx`          |
 | `scripts/verify.sh`   | The gate: the repository rules, lint, typecheck, test and build. It ends with `verify: green`              |
 | `scripts/score`       | Prints the score of each rung in `GOAL.md` as one JSON line. `--all` lists every failing case              |
 | `bun run demo:record` | Records a walkthrough of the running app and edits it into a video with Remotion, in `video/`              |
@@ -140,7 +147,7 @@ The app runs on a Cloudflare Worker, deployed with [Alchemy](https://alchemy.run
 gh workflow run deploy.yml
 ```
 
-The workflow runs lint, typecheck, test and build, checks the account's Alchemy state store version, then runs `alchemy deploy --stage prod`. It skips when `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID` is unset, as in a fork.
+The workflow runs the supply check, lint, typecheck, test and build. It then checks the account's Alchemy state store version and runs `alchemy deploy --stage prod`. It skips when `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID` is unset, as in a fork.
 
 The city answers `403` to Cloudflare, so the Worker cannot reach it directly. It goes through `relay/`, a small Bun server on a machine the city accepts, behind a Cloudflare Tunnel:
 
@@ -174,20 +181,23 @@ To check that your machine can reach the city, open <http://localhost:1337/api/c
 
 ## Project structure
 
-| Path             | What it holds                                                                                  |
-| ---------------- | ---------------------------------------------------------------------------------------------- |
-| `src/domain`     | `camerasAlongRoute`, which keeps the cameras near the route and orders them from the start     |
-| `src/flow`       | The route flow: a tagged-union state and the events that move it                               |
-| `src/places`     | Recent trips and saved places, in `localStorage`                                               |
-| `src/server`     | The city session, the camera list, and OSRM and Nominatim calls                                |
-| `src/app`        | The Effect UI screens: home, the map mount, the camera list, the live player and the wall      |
-| `src/api`        | The HttpApi contract the Worker serves and the browser calls                                   |
-| `src/worker`     | The Worker for `/api/*`, with `GET /api/cameras` and the stream proxy `GET /api/stream/{file}` |
-| `src/components` | The wall's photo queue, frame capture and frame store                                          |
-| `relay`          | The relay for a deployed Worker                                                                |
-| `scripts`        | The e2e scripts, the gate, the relay installer, and the meter in `scripts/frontier`            |
-| `testdata`       | Recorded routes, place searches, cameras and screen states that the score replays              |
-| `video`          | The Remotion project for `bun run demo:record`                                                 |
+| Path             | What it holds                                                                                             |
+| ---------------- | --------------------------------------------------------------------------------------------------------- |
+| `src/domain`     | `camerasAlongRoute`, which keeps the cameras near the route and orders them from the start                |
+| `src/flow`       | The route flow: a tagged-union state and the events that move it                                          |
+| `src/places`     | Recent trips and saved places, in `localStorage`                                                          |
+| `src/server`     | The city session, the camera list, the stream proxy, and OSRM and Nominatim calls                         |
+| `src/app`        | The Effect UI screens: home, the map mount, the camera list, the live player and the wall                 |
+| `src/queries`    | The Effect UI queries for cameras, routes, place search and point labels                                  |
+| `src/api`        | The HttpApi contract the Worker serves and the browser calls                                              |
+| `src/client`     | The browser's `fetch` client for that contract                                                            |
+| `src/worker`     | The Worker for `/api/*`, with `GET /api/cameras` and the stream proxy `GET /api/stream/{file}`            |
+| `src/components` | The wall's photo queue, frame capture, keyframe reader and frame store                                    |
+| `relay`          | The relay for a deployed Worker                                                                           |
+| `scripts`        | The e2e scripts, the gate, the relay installer, and the meter in `scripts/frontier`                       |
+| `testdata`       | Recorded routes, place searches, cameras, screen states and segment heads that the score and tests replay |
+| `video`          | The Remotion project for `bun run demo:record`                                                            |
+| `docs`           | [DEVIATIONS.md](docs/DEVIATIONS.md): where this stack departs from the owner's standards, and why         |
 
 ## Contributing
 
