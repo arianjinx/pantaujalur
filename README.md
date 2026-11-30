@@ -1,4 +1,11 @@
-# <img src="brand/mark.svg" alt="" width="36" height="36"> pantaujalur
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
+    <img src="brand/logo.svg" alt="The pantaujalur logo: a route with a camera on it, next to the name" width="340">
+  </picture>
+</p>
+
+# pantaujalur
 
 A web app that shows the fastest driving route across Malang, Indonesia, and the public CCTV cameras along it.
 
@@ -37,14 +44,29 @@ You need:
 2. Set the destination under **To** in the same way.
 3. Read the route summary and the camera list. From Stasiun Malang to Universitas Brawijaya, the summary is `6.8 km · 9 min by car`, and the list is **Cameras along the route (40)**.
 4. Change **within** to 50, 100 or 200 m to set how far from the route a camera can be. It starts at 100 m.
-5. Select a camera in the list or on the map to watch it live.
+5. Select a camera in the list or on the map to watch it live. The player shows a still picture from the stream first, then the video.
 6. Select **Watch all cameras on this route (40)** to open the wall: one photo per camera, ordered from your start to your destination. **Live** on a tile plays that camera.
 
-The wall shows photos, not video. For each camera, it reads the playlist and then the newest segment, only as far as the first full frame. It stops the download there and turns that frame into the photo. A wall costs the city one playlist and the start of one short segment per camera, not a stream per tile.
+The wall shows photos, not video. For each camera, the app asks its own server for one frame. The server reads the camera's playlist, then the start of the newest segment, at most 128 KiB. It sends back the first full frame, and your browser turns that frame into the photo. A wall costs the city one playlist and the start of one short segment per camera, not a stream per tile.
 
-The wall captures at most three photos at once, the visible page first. We timed it on 30 November 2026, on a Mac with a fast connection, for the trip from Stasiun Malang to Universitas Brawijaya. The first page was ready in about 1 second, and all 40 cameras in about 3.5 seconds. A slower connection takes longer.
+The wall keeps the load on the city low in four ways:
 
-The browser decodes the frame with WebCodecs `VideoDecoder`. A browser without it, or one that cannot decode the stream's codec, uses hls.js instead, which is slower.
+- it starts when you select **Watch all cameras**, not before. A route on screen asks the city for no photo.
+- your browser captures at most three photos at once, the visible page first.
+- the server shares each frame for 60 seconds. A second person who opens the same cameras gets those frames with no new request to the city.
+- each server instance asks the city for the same camera at most once in 10 seconds, and runs at most six captures at once.
+
+How long a wall takes depends mostly on the city's server. We timed the 19-camera trip from Stasiun Malang to Jl. Kayutangan on 30 November 2026, on a Mac with a fast connection, while the city answered slowly:
+
+| What we timed          | No shared frames   | Frames shared in the last 60 seconds |
+| ---------------------- | ------------------ | ------------------------------------ |
+| The first page         | 0.7 to 0.8 s       | under 0.2 s                          |
+| All 19 cameras         | 5 to 10 s          | under 1 s                            |
+| Requests from the page | 19, one per camera | 19, and none reach the city          |
+
+The browser decodes the frame with WebCodecs `VideoDecoder`. A browser without it, or one that cannot decode the stream's codec, reads the playlist itself and uses hls.js instead, which is slower.
+
+The live player asks for the playlist and the first segment as soon as it opens. With a mouse or a pen, it asks at the press, before the click. It shows the segment's first frame as a still picture while the video starts. The video runs 6 to 7 seconds behind the camera. While a camera plays live over the wall, the photos already being captured finish, and no other starts.
 
 Photos stay in your browser's IndexedDB, so the wall shows them again at once after a reload. A photo is captured again when it is 15 minutes old, or when you tap it. A stream that has stopped shows its last photo under **Last seen**. A camera with no stream shows **No signal** as soon as the city says so, and the wall asks again after 5 minutes.
 
@@ -63,7 +85,7 @@ You can also paste a Google Maps link, or coordinates such as `-7.96662, 112.632
 ```text
 ok - map rendered on the client
    origin: Stasiun Malang Bangunan Baru, Jalan Panglima Besar Sudirman, RW 07 KEL. KESATRIAN, KOTA MALANG
-   destination: Universitas Brawijaya, Jalan Taman Cibogo, 06, Kel Penanggungan
+   destination: Universitas Brawijaya, Jalan Bunga Andong Barat, Jatimulyo, Kota Malang
 ok - route found: 6.8 km · 9 min by car
 ok - route polyline drawn on the map
 ok - 40 cameras listed along the route
@@ -84,7 +106,9 @@ Know these limits before you rely on the app:
 - a short Google Maps link holds no coordinates. The server follows it, on Google Maps hosts only, and asks an undocumented Google address for the place. If Google changes that address, a short link stops working. Coordinates pasted from Google Maps always work.
 - Google Maps may route **Navigate in Google Maps** along a different road than the one the cameras were chosen for.
 - cameras are matched by position, not by your direction of travel. A camera named "Arah Barat" (facing west) stays on the list for a road that runs north.
-- the server keeps the camera list for 10 minutes and the city session for 50 minutes, in memory. Your browser keeps the camera list for 10 minutes, and uses it for up to a day while it fetches a new one. It keeps routes, searches and map labels for a day.
+- the app is tested in Chrome. Safari and iOS are not tested.
+- the shared frames and the capture limits hold per server instance, and Cloudflare can run several. We measured them on a local server, not on a deployed Worker.
+- the server keeps the camera list for 10 minutes, the city session for 50 minutes and a camera's frame for 60 seconds, in memory. Your browser keeps the camera list for 10 minutes, and uses it for up to a day while it fetches a new one. It keeps routes, searches and map labels for a day.
 
 ## Configuration
 
@@ -158,7 +182,7 @@ The city answers `403` to Cloudflare, so the Worker cannot reach it directly. It
 Worker ──HTTPS──► relay hostname ──Cloudflare Tunnel──► cloudflared ──► relay:8080 ──► cctv.malangkota.go.id
 ```
 
-The relay answers only requests that carry the shared secret, and forwards only the three city calls the app makes. `GET /healthz` needs no secret.
+The relay answers only requests that carry the shared secret, and forwards only the three city calls the app makes. It passes `Range` on to the city, so the Worker downloads only the start of a segment for a wall photo. `GET /healthz` needs no secret.
 
 To set it up:
 
@@ -187,30 +211,30 @@ To check that your machine can reach the city, open <http://localhost:1337/api/c
 The page is a static single-page app on Workers Static Assets. It asks the `/api` Worker for the cameras and the route. The server calls the city, OSRM and Nominatim. The map tiles come straight from OpenStreetMap:
 
 ```text
-browser ──► /api Worker (Effect HttpApi) ──► cctv.malangkota.go.id   camera list, HLS streams
+browser ──► /api Worker (Effect HttpApi) ──► cctv.malangkota.go.id   camera list, HLS streams, wall frames
    │                                    ──► OSRM, Nominatim          route, place search
    └──► OpenStreetMap tiles
 ```
 
-| Path             | What it holds                                                                                             |
-| ---------------- | --------------------------------------------------------------------------------------------------------- |
-| `src/domain`     | `camerasAlongRoute`, which keeps the cameras near the route and orders them from the start                |
-| `src/flow`       | The route flow: a tagged-union state and the events that move it                                          |
-| `src/places`     | Recent trips and saved places, in `localStorage`                                                          |
-| `src/gmaps`      | Reads a pasted or shared Google Maps link or coordinates, and builds the links out to Google Maps         |
-| `src/server`     | The city session, the camera list, the stream proxy, OSRM, Nominatim and the Google Maps link reader      |
-| `src/app`        | The Effect UI screens: home, the map mount, the camera list, the live player, the wall and the icons      |
-| `src/queries`    | The Effect UI queries for cameras, routes, place search, point labels and Google Maps links               |
-| `src/api`        | The HttpApi contract the Worker serves and the browser calls                                              |
-| `src/client`     | The browser's `fetch` client for that contract                                                            |
-| `src/worker`     | The Worker for `/api/*`, with `GET /api/cameras` and the stream proxy `GET /api/stream/{file}`            |
-| `src/components` | The wall's photo queue, frame capture, keyframe reader and frame store                                    |
-| `relay`          | The relay for a deployed Worker                                                                           |
-| `scripts`        | The e2e scripts, the gate, the relay installer, and the meter in `scripts/frontier`                       |
-| `testdata`       | Recorded routes, place searches, cameras, states, segment heads and Maps links the score and tests replay |
-| `video`          | The Remotion project for `bun run demo:record`                                                            |
-| `brand`          | The logo, the app mark and the share images. See [Brand](#brand)                                          |
-| `docs`           | [DEVIATIONS.md](docs/DEVIATIONS.md): where this stack departs from the owner's standards, and why         |
+| Path             | What it holds                                                                                                                           |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/domain`     | `camerasAlongRoute`, which keeps the cameras near the route and orders them from the start                                              |
+| `src/flow`       | The route flow: a tagged-union state and the events that move it                                                                        |
+| `src/places`     | Recent trips and saved places, in `localStorage`                                                                                        |
+| `src/gmaps`      | Reads a pasted or shared Google Maps link or coordinates, and builds the links out to Google Maps                                       |
+| `src/server`     | The city session, the camera list, the stream proxy, the frame capture, OSRM, Nominatim and the Google Maps link reader                 |
+| `src/app`        | The Effect UI screens: home, the map mount, the camera list, the live player, the wall and the icons                                    |
+| `src/queries`    | The Effect UI queries for cameras, routes, place search, point labels and Google Maps links                                             |
+| `src/api`        | The HttpApi contract the Worker serves and the browser calls, and the playlist reader both use                                          |
+| `src/client`     | The browser's `fetch` client for that contract                                                                                          |
+| `src/worker`     | The Worker for `/api/*`: `GET /api/cameras`, the stream proxy `GET /api/stream/{file}` and the wall's frame `GET /api/frame/{streamId}` |
+| `src/components` | The wall's photo queue, frame capture, keyframe reader and frame store, and the live player's early loading                             |
+| `relay`          | The relay for a deployed Worker                                                                                                         |
+| `scripts`        | The e2e scripts, the gate, the relay installer, and the meter in `scripts/frontier`                                                     |
+| `testdata`       | Recorded routes, place searches, cameras, states, segment heads and Maps links the score and tests replay                               |
+| `video`          | The Remotion project for `bun run demo:record`                                                                                          |
+| `brand`          | The logo, the app mark and the share images. See [Brand](#brand)                                                                        |
+| `docs`           | [DEVIATIONS.md](docs/DEVIATIONS.md): where this stack departs from the owner's standards, and why                                       |
 
 ## Brand
 
