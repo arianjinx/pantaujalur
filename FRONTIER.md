@@ -29,6 +29,40 @@ A speed number counts only when measured this way:
 
 ## Evidence
 
+### 2026-11-30 every stage a person waits on, measured and pushed
+
+- Commits `707926e` (page), `09b7915` (api), `8b5ba25` (player), `7e7c736` (search), against `7715a35`.
+- Harness: a Playwright script in Chrome at 390x844, outside the repo, against the built Workers (`bun run build`, `vite preview` on workerd) of both trees, each behind the same local gzip proxy, because Cloudflare compresses and `vite preview` does not. Per run it opens a fresh context and records first paint, the search field in the DOM, the first map tile, `/api/cameras`, the origin and destination searches, route and list, the first camera's first frame (tapped 1.5 s after the list appears), wall page 1, the wall's Live on a captured tile, a trip chip after a reload, then a repeat visit in a second context. Fast is the Mac's own link. Slow is CDP 150 ms RTT, 1.6 Mbps down, 750 kbps up, 4x CPU. Order A B, B A, 6 pairs per profile. Factor is base median over candidate median, CI is the 95% interval of the paired geometric mean ratio (t, 5 df). Machine: `darwin 27.2.0`, 10 cores, load 2.5 to 3.8.
+- Results, series 2 (search presses Enter in both arms):
+
+  | Stage                            | Slow before | Slow after | Factor (CI)          | Fast before | Fast after | Factor (CI)         |
+  | -------------------------------- | ----------- | ---------- | -------------------- | ----------- | ---------- | ------------------- |
+  | First paint                      | 1028 ms     | 452 ms     | 2.27 (2.25 to 2.31)  | 72 ms       | 54 ms      | 1.33 (0.87 to 2.22) |
+  | Search field ready               | 1031 ms     | 1014 ms    | 1.02 (1.00 to 1.03)  | 71 ms       | 61 ms      | 1.16 (0.93 to 1.43) |
+  | First map tile                   | 2560 ms     | 2540 ms    | 1.01 (1.00 to 1.01)  | 220 ms      | 228 ms     | 0.96 (0.83 to 1.12) |
+  | Camera list, first visit         | 1364 ms     | 1350 ms    | 1.01 (1.00 to 1.02)  | 70 ms       | 66 ms      | 1.06 (0.78 to 1.37) |
+  | Origin search, Enter             | 664 ms      | 222 ms     | 2.99 (2.79 to 3.13)  | 600 ms      | 115 ms     | 5.21 (3.84 to 7.86) |
+  | Destination search, Enter        | 691 ms      | 260 ms     | 2.66 (2.61 to 2.72)  | 531 ms      | 82 ms      | 6.48 (5.29 to 8.00) |
+  | Route and list                   | 720 ms      | 676 ms     | 1.07 (0.84 to 1.69)  | 642 ms      | 470 ms     | 1.37 (0.43 to 3.06) |
+  | Player, first frame              | 2294 ms     | 1072 ms    | 2.14 (2.08 to 2.23)  | 524 ms      | 506 ms     | 1.04 (0.82 to 1.32) |
+  | Wall page 1                      | 1264 ms     | 1054 ms    | 1.20 (1.17 to 1.24)  | 394 ms      | 394 ms     | 1.00 (0.86 to 1.23) |
+  | Wall Live, first picture         | 2219 ms     | 63 ms      | 35.2 (32.4 to 37.4)  | 190 ms      | 65 ms      | 2.92 (2.13 to 4.03) |
+  | Wall Live, first frame           | 2228 ms     | 2140 ms    | 1.04 (0.91 to 1.20)  | 193 ms      | 182 ms     | 1.06 (0.75 to 1.55) |
+  | Trip chip after a reload         | 668 ms      | 77 ms      | 8.68 (8.01 to 10.39) | 251 ms      | 56 ms      | 4.44 (3.84 to 5.09) |
+  | Repeat visit, search field ready | 398 ms      | 244 ms     | 1.63 (1.58 to 1.70)  | 44 ms       | 46 ms      | 0.96 (0.82 to 1.10) |
+  | Repeat visit, first map tile     | 1892 ms     | 1611 ms    | 1.17 (1.15 to 1.19)  | 46 ms       | 46 ms      | 1.00 (0.83 to 1.17) |
+  | Repeat visit, camera list        | 674 ms      | 220 ms     | 3.06 (2.88 to 3.20)  | 30 ms       | 20 ms      | 1.48 (1.29 to 1.79) |
+
+- Bytes: hls.js 180.7 kB gzip to 115.2 kB, loaded when idle after a route instead of on the tap. JS before the first paint is unchanged, 117.7 kB gzip.
+- Without Enter, series 1: origin search 598 and 598 ms fast, 665 and 656 ms slow. The 450 ms pause stays for Nominatim's one request a second.
+- Wall Live's first picture is the wall's stored photo as the poster, not live video. Its first frame did not change.
+- The fast-profile wall page 1 read 411 ms against 362 ms in series 1. It came from the order of the harness: the base player had just fetched camera 1's whole segments. With no player before the wall, 3 pairs read 488, 506, 460 ms base and 514, 474, 513 ms candidate.
+- Rejected, all measured with the same harness, slow profile: preloading the four start tiles from the head (first paint 1.07 s to 2.2 s), the leaflet chunk (first paint +0.28 s, first tile -0.2 s), and `/api/cameras` (interactive 0.95x, CI 0.93 to 0.98, in series 1; nothing a person sees waits on the list before the map). hls.js `progressive: true`, alone and with `liveSyncDurationCount: 1`: first frame 1.04 to 1.18 s in every arm, no gain. Warming the viewers in the same task as the route answer: route 0.90x (CI 0.86 to 1.04) in series 1, so the warm-up now waits for idle.
+- Lighthouse mobile, `lighthouse@13.6.0`, the same two builds behind the proxy, 6 interleaved pairs: performance 94 and 94, paired diff -0.7 (CI -3.5 to +2.1). Accessibility 100, best practices 96 and SEO 100 in every run of both. Lighthouse's simulated first paint is 764 and 761 ms: it does not see the shell.
+- Rungs, `SCORE_UI=1 SCORE_FLOWS=1 SCORE_SPEED=1 scripts/score --all` with `bun run dev` from this tree: R1 1881/1881, R2 18/22, R3 6/6, R4 0/12, R5 3/3, R6 58/77, R8 52/166, each with the same failing checks as on `7715a35`. R7 on dev: 48, 100, 96, 100 (49 on `7715a35`, a single median of three). `scripts/verify.sh` green, 90 pass.
+- Bounded by others: the route is OSRM, search is the 450 ms pause plus Nominatim, the first visit's camera list is the city session and list, wall page 1 is the city's playlists and segments, the player's first frame is one 130 kB segment from the city, and map tiles are OSM, served with `no-cache`.
+- Not verified: Safari and iOS, a real phone, a real mobile network (CDP throttling stands in), the deployed Worker, and `_headers` on Cloudflare, which Alchemy's deploy sends but which only the local runtime has applied.
+
 ### 2026-11-30 a wall page jump captures the chosen page first
 
 - Bug: a jump of several pages scrolls smoothly, and a gap of more than 100 ms between its scroll events let the settle timer report a page on the way. The wall then reordered the queue for pages 3, 4 and 5 before page 6, and the phone check "jumping to page 6 captures its 3 waiting cameras next" failed. A trace showed the report at a page in between, then a second at page 6.

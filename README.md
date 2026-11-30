@@ -81,10 +81,10 @@ Know these limits before you rely on the app:
 
 - the city's endpoints are undocumented and can change without notice. Please keep the load low. The wall's photo design exists for that.
 - many cameras are offline at any given time. That is on the city's side.
-- OSRM (`router.project-osrm.org`) and Nominatim (`nominatim.openstreetmap.org`) are public demo servers with rate limits. Search waits for a 450 ms pause in your typing, because Nominatim allows one request a second.
+- OSRM (`router.project-osrm.org`) and Nominatim (`nominatim.openstreetmap.org`) are public demo servers with rate limits. Search waits for a 450 ms pause in your typing, because Nominatim allows one request a second. Press Enter to search at once.
 - search can put the wrong place first. For "Stasiun Malang", the first result is Jalan Stasiun Blimbing, about 4 km from the station.
 - cameras are matched by position, not by your direction of travel. A camera named "Arah Barat" (facing west) stays on the list for a road that runs north.
-- the server keeps the camera list for 10 minutes and the city session for 50 minutes, in memory.
+- the server keeps the camera list for 10 minutes and the city session for 50 minutes, in memory. Your browser keeps the camera list for 10 minutes, and uses it for up to a day while it fetches a new one. It keeps routes, searches and map labels for a day.
 
 ## Configuration
 
