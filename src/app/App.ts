@@ -517,6 +517,13 @@ function CameraList(
                   h.button
                     .attr("type", "button")
                     .on("click", Msg.ClickedCamera({ camera }))
+                    .on(
+                      "pointerdown",
+                      (pointer) =>
+                        void import("../components/liveStart").then((module) =>
+                          module.prefetchLiveStart(camera.streamId, pointer),
+                        ),
+                    )
                     .class(
                       `flex w-full gap-3 px-3 py-2 text-left hover:bg-orange-50 ${
                         camera.id === selectedCameraId ? "bg-orange-50" : ""

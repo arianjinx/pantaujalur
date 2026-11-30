@@ -452,6 +452,13 @@ function Tile(h: H, entry: WallEntry, snapshot: TileSnapshot, now: number) {
               "pointer-events-auto inline-flex shrink-0 items-center gap-1 rounded bg-red-600 px-2 py-1 text-[11px] font-bold tracking-wide text-white uppercase hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none",
             )
             .on("click", Msg.ClickedLive({ camera }))
+            .on(
+              "pointerdown",
+              (pointer) =>
+                void import("../components/liveStart").then((module) =>
+                  module.prefetchLiveStart(camera.streamId, pointer),
+                ),
+            )
             .children(PlayIcon(h, "size-2.5"), "Live"),
         ),
     );
