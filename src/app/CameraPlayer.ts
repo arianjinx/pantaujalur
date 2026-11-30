@@ -4,8 +4,16 @@ import { Effect, Schema, Stream } from "effect";
 import * as Queue from "effect/Queue";
 
 import { streamUrl } from "../api/contract";
-import { loadFrames } from "../components/frameStore";
+import {
+  loadFrames,
+  saveFrame,
+  type StoredFrame,
+} from "../components/frameStore";
+import type { Keyframe } from "../components/keyframe";
+import { canDecodeKeyframes, keyframeJpeg } from "../components/keyframeImage";
+import { canUseMediaSource, claimLiveStart } from "../components/liveStart";
 import { loadHls } from "../components/loadHls";
+import { streamLoaders } from "../components/streamLoaders";
 import { Camera } from "../domain/types";
 
 export const StreamStatus = Schema.Literals([
@@ -36,8 +44,38 @@ export const PlayStream = Mount.makeStream(
         const onNativeError = () => report("failed");
         let destroyHls = () => {};
         let lastPhotoUrl: string | null = null;
+        let livePicture = false;
+        let closed = false;
+        let stored: "unknown" | "none" | "kept" = "unknown";
+        let unsaved: StoredFrame | null = null;
+        const saveIfNew = (frame: StoredFrame) => {
+          if (stored === "none") saveFrame(cameraId, frame);
+          else if (stored === "unknown") unsaved = frame;
+        };
+        const live = canUseMediaSource() ? claimLiveStart(streamId) : null;
+        const showPhoto = (blob: Blob) => {
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return;
+          if (lastPhotoUrl) URL.revokeObjectURL(lastPhotoUrl);
+          lastPhotoUrl = URL.createObjectURL(blob);
+          video.poster = lastPhotoUrl;
+        };
+        const onKeyframe = (keyframe: Keyframe) => {
+          if (!canDecodeKeyframes()) return;
+          const capturedAt = new Date();
+          keyframeJpeg(keyframe).then(
+            (blob) => {
+              if (closed) return;
+              livePicture = true;
+              showPhoto(blob);
+              saveIfNew({ blob, capturedAt });
+            },
+            () => {},
+          );
+        };
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
+            closed = true;
+            live?.release();
             destroyHls();
             if (lastPhotoUrl) URL.revokeObjectURL(lastPhotoUrl);
             video.removeEventListener("playing", onPlaying);
@@ -51,13 +89,9 @@ export const PlayStream = Mount.makeStream(
           Effect.map((frames) => frames.get(cameraId)),
           Effect.tap((frame) =>
             Effect.sync(() => {
-              if (
-                !frame ||
-                video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
-              )
-                return;
-              lastPhotoUrl = URL.createObjectURL(frame.blob);
-              video.poster = lastPhotoUrl;
+              stored = frame ? "kept" : "none";
+              if (unsaved && !frame) saveFrame(cameraId, unsaved);
+              if (frame && !livePicture) showPhoto(frame.blob);
             }),
           ),
           Effect.forkScoped,
@@ -66,8 +100,14 @@ export const PlayStream = Mount.makeStream(
         video.addEventListener("playing", onPlaying);
         video.addEventListener("waiting", onWaiting);
         const Hls = yield* Effect.promise(loadHls);
-        if (Hls.isSupported()) {
-          const hls = new Hls();
+        if (live && Hls.isSupported()) {
+          const hls = new Hls({
+            ...streamLoaders({
+              takePlaylist: live.takePlaylist,
+              takeFragment: live.takeFragment,
+              onKeyframe,
+            }),
+          });
           destroyHls = () => {
             hls.destroy();
             destroyHls = () => {};
@@ -77,9 +117,17 @@ export const PlayStream = Mount.makeStream(
             report(data.response?.code === 404 ? "offline" : "failed");
             destroyHls();
           });
-          hls.loadSource(url);
           hls.attachMedia(video);
+          const plan = yield* Effect.promise(() => live.plan);
+          if (plan && "failedWith" in plan) {
+            destroyHls();
+            report(plan.failedWith === 404 ? "offline" : "failed");
+            return;
+          }
+          hls.config.startPosition = plan?.startPosition ?? -1;
+          hls.loadSource(url);
         } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          live?.release();
           video.addEventListener("error", onNativeError);
           video.src = url;
         } else report("failed");
