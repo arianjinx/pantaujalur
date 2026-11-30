@@ -12,23 +12,13 @@ import {
   RefreshAllSnapshots,
   RefreshSnapshot,
   RefreshStaleSnapshots,
-  SnapshotLayer,
   type TileFrame,
   type TileSnapshot,
   TileSnapshots,
   watchSnapshots,
 } from "./SnapshotCaptures";
+import { currentLayoutIndex, layoutAt, LAYOUTS } from "./wallLayout";
 
-type Layout = { cols: number; rows: number };
-
-const LAYOUTS: { query: string; layout: Layout }[] = [
-  { query: "(min-width: 1024px)", layout: { cols: 3, rows: 2 } },
-  { query: "(min-width: 640px)", layout: { cols: 2, rows: 2 } },
-  { query: "(min-height: 760px)", layout: { cols: 1, rows: 3 } },
-  { query: "(min-height: 560px)", layout: { cols: 1, rows: 2 } },
-  { query: "all", layout: { cols: 1, rows: 1 } },
-];
-const FALLBACK_LAYOUT: Layout = { cols: 1, rows: 1 };
 const GAP_PX = 8;
 const SCROLL_SETTLE_MS = 100;
 const OWN_SCROLL_LIMIT_MS = 2_000;
@@ -39,14 +29,6 @@ const USER_SCROLL_INPUTS = [
   "keydown",
 ] as const;
 const CLOCK_TICK = "15 seconds";
-
-function currentLayoutIndex() {
-  return LAYOUTS.findIndex(({ query }) => window.matchMedia(query).matches);
-}
-
-function layoutAt(index: number) {
-  return LAYOUTS[index]?.layout ?? FALLBACK_LAYOUT;
-}
 
 const watchLayout = <Msg>(toMessage: (index: number) => Msg) =>
   Subscription.make(
@@ -778,6 +760,4 @@ export const CameraWallNoDeps = CameraWallDef.make({
   },
 });
 
-export const CameraWall = CameraWallNoDeps.pipe(
-  Component.provide(SnapshotLayer),
-);
+export const CameraWall = CameraWallNoDeps;

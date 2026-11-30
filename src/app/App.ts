@@ -55,6 +55,11 @@ import { DrawMap, MapReport } from "./DrawMap";
 import { BUFFER_OPTIONS_M, BufferM, formatKm } from "./format";
 import { BrandMark, CloseIcon } from "./icons";
 import { type LinkStatus, PlaceInput } from "./PlaceInput";
+import {
+  holdSnapshots,
+  pauseSnapshots,
+  SnapshotLayer,
+} from "./SnapshotCaptures";
 
 const loadCameraWall = () => import("./CameraWall");
 const loadCameraPlayer = () => import("./CameraPlayer");
@@ -671,13 +676,28 @@ export const AppNoDeps = AppDef.make({
       RequestedCloseCameraPlayer: () => send({ type: "PLAYER_CLOSED" }),
     });
   },
-  subscriptions: ({ model }) => [
-    watchStoredPlaces,
-    model.managing &&
-      HtmlSubscription.onDocument("keydown", ({ key }) =>
-        key === "Escape" ? Msg.PressedPlacesEscape() : undefined,
-      ),
-  ],
+  subscriptions: ({ model, queries }) => {
+    const onRoute = camerasOn(
+      AsyncResult.isSuccess(queries.route) ? queries.route.value : undefined,
+      AsyncResult.isSuccess(queries.cameras)
+        ? queries.cameras.value
+        : undefined,
+      model.bufferM,
+    );
+    return [
+      watchStoredPlaces,
+      model.managing &&
+        HtmlSubscription.onDocument("keydown", ({ key }) =>
+          key === "Escape" ? Msg.PressedPlacesEscape() : undefined,
+        ),
+      onRoute.length > 0 &&
+        holdSnapshots(
+          onRoute.map((c) => c.camera),
+          untilIdle,
+        ),
+      selectedCamera(model.flow.viewer) !== null && pauseSnapshots,
+    ];
+  },
   view: (h, model) => {
     const { flow, bufferM, places } = model;
     const origin = originPlace(flow.origin);
@@ -899,4 +919,6 @@ export const QueryLayer = Layer.mergeAll(
   ResolveMapsLink.layer,
 );
 
-export const App = AppNoDeps.pipe(Component.provide(QueryLayer));
+export const App = AppNoDeps.pipe(
+  Component.provide(Layer.mergeAll(QueryLayer, SnapshotLayer)),
+);

@@ -1,4 +1,4 @@
-import { Clock, Effect, Exit, Scope, Stream } from "effect";
+import { Clock, Effect, Exit, Fiber, Scope, Stream } from "effect";
 import * as Queue from "effect/Queue";
 
 import type { Camera } from "#/domain/types";
@@ -19,14 +19,31 @@ export type Snapshot =
 
 export type Snapshots = ReadonlyMap<string, Snapshot>;
 
+export type CaptureOptions = { readonly fresh: boolean };
+
 export type CaptureFn = (
   camera: Camera,
   signal: AbortSignal,
+  options: CaptureOptions,
 ) => Promise<StoredFrame>;
 
 export type CaptureEffect = (
   camera: Camera,
+  options: CaptureOptions,
 ) => Effect.Effect<StoredFrame, unknown>;
+
+export type SnapshotDemand =
+  | { readonly kind: "none" }
+  | { readonly kind: "ids"; readonly ids: readonly string[] }
+  | { readonly kind: "all" };
+
+export const DEMAND_NONE: SnapshotDemand = { kind: "none" };
+
+export const DEMAND_ALL: SnapshotDemand = { kind: "all" };
+
+export function demandOf(ids: readonly string[]): SnapshotDemand {
+  return { kind: "ids", ids };
+}
 
 export class CameraOffline extends Error {}
 
@@ -62,6 +79,7 @@ export type SnapshotQueueOptions = {
   cached?: ReadonlyMap<string, StoredFrame>;
   failures?: ReadonlyMap<string, Date>;
   capture: CaptureEffect;
+  demand?: SnapshotDemand;
   persist?: (cameraId: string, frame: StoredFrame) => void;
   persistFailure?: (cameraId: string, at: Date | null) => void;
   now?: () => number;
@@ -76,13 +94,18 @@ export interface SnapshotQueue {
   readonly refresh: (id: string) => Effect.Effect<void>;
   readonly refreshAll: Effect.Effect<void>;
   readonly refreshStale: Effect.Effect<void>;
+  readonly demand: (demand: SnapshotDemand) => Effect.Effect<void>;
+  readonly pause: Effect.Effect<void>;
 }
+
+type Running = { fiber: Fiber.Fiber<void> | undefined; fresh: boolean };
 
 export const makeSnapshotQueue = Effect.fnUntraced(function* ({
   cameras,
   cached = new Map(),
   failures = new Map(),
   capture,
+  demand: initialDemand = DEMAND_ALL,
   persist = () => {},
   persistFailure = () => {},
   now: nowOption,
@@ -121,7 +144,10 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
   );
   let rank = new Map(cameras.map((camera, index) => [camera.id, index]));
   let urgent: string[] = [];
-  const inFlight = new Set<string>();
+  let demand = initialDemand;
+  let demanded = demandedSet(demand);
+  const asked = new Set<string>();
+  const running = new Map<string, Running>();
   const listeners = new Set<() => void>();
   let closed = false;
 
@@ -129,7 +155,7 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
     scope,
     Effect.sync(() => {
       closed = true;
-      inFlight.clear();
+      running.clear();
       for (const id of snapshots.keys()) {
         const frame = frameOf(id);
         if (frame) revoke(frame);
@@ -170,6 +196,7 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
   }
 
   function next(): string | undefined {
+    if (demand.kind === "none") return undefined;
     const isPending = (id: string) => snapshots.get(id)?.kind === "pending";
     urgent = urgent.filter(isPending);
     if (urgent.length > 0) return urgent[0];
@@ -177,16 +204,21 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
     for (const [id, snapshot] of snapshots)
       if (
         snapshot.kind === "pending" &&
+        (demanded === null || demanded.has(id)) &&
         (best === undefined || (rank.get(id) ?? 0) < (rank.get(best) ?? 0))
       )
         best = id;
     return best;
   }
 
-  const finish = (id: string, exit: Exit.Exit<StoredFrame, unknown>) =>
+  const finish = (
+    id: string,
+    handle: Running,
+    exit: Exit.Exit<StoredFrame, unknown>,
+  ) =>
     Effect.suspend(() => {
-      inFlight.delete(id);
-      if (closed) return Effect.void;
+      if (closed || running.get(id) !== handle) return Effect.void;
+      running.delete(id);
       const previous = frameOf(id);
       if (Exit.isSuccess(exit)) {
         persist(id, exit.value);
@@ -209,20 +241,27 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
     Effect.suspend(() => {
       const camera = byId.get(id);
       if (!camera) return Effect.void;
-      inFlight.add(id);
+      const handle: Running = { fiber: undefined, fresh: asked.delete(id) };
+      running.set(id, handle);
       update(id, { kind: "capturing", ...withPrevious(frameOf(id)) });
       return Effect.forkIn(
-        capture(camera).pipe(
+        capture(camera, { fresh: handle.fresh }).pipe(
           Effect.exit,
-          Effect.flatMap((exit) => finish(id, exit)),
+          Effect.flatMap((exit) => finish(id, handle, exit)),
         ),
         scope,
         { startImmediately: true },
+      ).pipe(
+        Effect.tap((fiber) =>
+          Effect.sync(() => {
+            if (running.get(id) === handle) handle.fiber = fiber;
+          }),
+        ),
       );
     });
 
   const pump: Effect.Effect<void> = Effect.suspend(() => {
-    if (closed || inFlight.size >= MAX_CONCURRENT_CAPTURES) return Effect.void;
+    if (closed || running.size >= MAX_CONCURRENT_CAPTURES) return Effect.void;
     const id = next();
     if (id === undefined) return Effect.void;
     return Effect.andThen(start(id), pump);
@@ -259,13 +298,18 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
       Effect.suspend(() => {
         if (closed) return Effect.void;
         enqueue(id);
-        if (snapshots.get(id)?.kind === "pending")
+        if (snapshots.get(id)?.kind === "pending") {
+          asked.add(id);
           urgent = [id, ...urgent.filter((u) => u !== id)];
+        }
         return pump;
       }),
     refreshAll: Effect.suspend(() => {
       if (closed) return Effect.void;
-      for (const id of byId.keys()) enqueue(id);
+      for (const id of byId.keys()) {
+        enqueue(id);
+        if (snapshots.get(id)?.kind === "pending") asked.add(id);
+      }
       return pump;
     }),
     refreshStale: Effect.suspend(() => {
@@ -279,6 +323,26 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
       for (const id of byId.keys()) expire(id);
       return pump;
     }),
+    demand: (next) =>
+      Effect.suspend(() => {
+        demand = next;
+        demanded = demandedSet(next);
+        return pump;
+      }),
+    pause: Effect.suspend(() => {
+      demand = DEMAND_NONE;
+      demanded = demandedSet(demand);
+      if (closed) return Effect.void;
+      const paused = [...running];
+      running.clear();
+      const fibers: Fiber.Fiber<void>[] = [];
+      for (const [id, handle] of paused) {
+        if (handle.fresh) asked.add(id);
+        if (handle.fiber) fibers.push(handle.fiber);
+        update(id, { kind: "pending", ...withPrevious(frameOf(id)) });
+      }
+      return Fiber.interruptAll(fibers);
+    }),
   };
   return queue;
 });
@@ -291,9 +355,9 @@ export function createSnapshotQueue({
   const queue = Effect.runSync(
     makeSnapshotQueue({
       ...options,
-      capture: (camera) =>
+      capture: (camera, captureOptions) =>
         Effect.tryPromise({
-          try: (signal) => capture(camera, signal),
+          try: (signal) => capture(camera, signal, captureOptions),
           catch: (error) => error,
         }),
     }).pipe(Scope.provide(scope)),
@@ -306,10 +370,18 @@ export function createSnapshotQueue({
     refresh: (id: string) => Effect.runSync(queue.refresh(id)),
     refreshAll: () => Effect.runSync(queue.refreshAll),
     refreshStale: () => Effect.runSync(queue.refreshStale),
+    demand: (demand: SnapshotDemand) => Effect.runSync(queue.demand(demand)),
+    pause: () => {
+      Effect.runFork(queue.pause);
+    },
     dispose: () => {
       Effect.runFork(Scope.close(scope, Exit.void));
     },
   };
+}
+
+function demandedSet(demand: SnapshotDemand): ReadonlySet<string> | null {
+  return demand.kind === "ids" ? new Set(demand.ids) : null;
 }
 
 export function capturePriority(

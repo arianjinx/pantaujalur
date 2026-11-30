@@ -849,14 +849,21 @@ async function edgeCases(browser: Browser) {
         .querySelector("[data-captures-in-flight]")
         ?.getAttribute("data-captures-in-flight") === "3",
   );
+  const atClose = await readTiles(page);
+  const finishing = new Set(
+    atClose
+      .filter((t) => t.snapshot === "capturing" || t.page === 0)
+      .map((t) => t.stream),
+  );
   await page.getByRole("button", { name: "Close" }).click();
   await wall.waitFor({ state: "detached" });
   const closedMark = streams.mark();
   await page.waitForTimeout(3000);
   const afterClose = streams.since(closedMark);
+  const beyond = afterClose.entries.filter((e) => !finishing.has(e.stream));
   check(
-    afterClose.entries.length === 0,
-    `closing the wall mid-capture aborts the queue: ${afterClose.entries.length} stream requests in the 3 s after close`,
+    beyond.length === 0,
+    `closing the wall mid-capture starts nothing beyond the captures in flight and page 1: ${afterClose.entries.length} stream requests in the 3 s after close, ${beyond.length} for other cameras`,
   );
 
   await page.route("**/api/stream/**", (route) =>
@@ -867,6 +874,7 @@ async function edgeCases(browser: Browser) {
   );
   await openButton.click();
   await wall.waitFor();
+  await page.getByRole("button", { name: "Refresh all" }).click();
   await waitForActivePageSettled(page);
   const failed = (await readTiles(page)).filter((t) => t.active);
   const unavailable = await page
@@ -877,7 +885,7 @@ async function edgeCases(browser: Browser) {
   check(
     failed.every((t) => t.snapshot === "offline") &&
       unavailable === failed.length,
-    `a proxy answering 502 leaves every tile at "No signal" after its retries, with no spinner: ${failed.map((t) => `#${t.order} ${t.snapshot}`).join(", ")}`,
+    `a proxy answering 502 leaves every tile at "No signal" after Refresh all and its retries, with no spinner: ${failed.map((t) => `#${t.order} ${t.snapshot}`).join(", ")}`,
   );
   await page.unroute("**/api/stream/**");
   await page.getByRole("button", { name: "Close" }).click();
@@ -890,11 +898,158 @@ async function edgeCases(browser: Browser) {
   await context.close();
 }
 
+async function waitForQuiet(
+  page: Page,
+  streams: ReturnType<typeof watchStreams>,
+  quietMs: number,
+  limitMs: number,
+) {
+  const deadline = Date.now() + limitMs;
+  let seen = -1;
+  let quietSince = Date.now();
+  while (Date.now() < deadline) {
+    const { entries } = streams.since(0);
+    const busy = entries.some((e) => e.end === undefined);
+    if (entries.length !== seen || busy) {
+      seen = entries.length;
+      quietSince = Date.now();
+    } else if (entries.length > 0 && Date.now() - quietSince >= quietMs) return;
+    await page.waitForTimeout(100);
+  }
+}
+
+function inFlightNow(page: Page) {
+  return page.evaluate(() =>
+    Number(
+      document
+        .querySelector("[data-captures-in-flight]")
+        ?.getAttribute("data-captures-in-flight") ?? -1,
+    ),
+  );
+}
+
+async function prewarmAndPause(browser: Browser) {
+  console.log(
+    "# phone, fresh storage: the first page before the wall, and the player alone",
+  );
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const page = await context.newPage();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const streams = watchStreams(page);
+  await planRoute(page);
+  await waitForQuiet(page, streams, 1500, 20_000);
+  const before = streams.since(0);
+  const prewarmed = new Set(before.entries.map((e) => e.stream));
+
+  const openButton = page.getByRole("button", {
+    name: /^Watch all cameras on this route/,
+  });
+  const wall = page.getByTestId("camera-wall");
+  const openMark = streams.mark();
+  await openButton.click();
+  await wall.waitFor();
+  const opened = await readTiles(page);
+  const firstPage = opened.filter((t) => t.page === 0);
+  const firstStreams = new Set(firstPage.map((t) => t.stream));
+  check(
+    prewarmed.size > 0 &&
+      prewarmed.size <= firstPage.length &&
+      [...prewarmed].every((id) => firstStreams.has(id)) &&
+      before.peak.count <= MAX_CAPTURES,
+    `before the wall opens, only page 1 is captured: ${prewarmed.size} of ${firstPage.length} page 1 cameras, ${before.playlists} playlists, peak ${before.peak.count} at once`,
+  );
+  const openedRequests = streams
+    .since(openMark)
+    .entries.filter((e) => firstStreams.has(e.stream));
+  check(
+    firstPage.every(
+      (t) => t.snapshot === "captured" || t.snapshot === "offline",
+    ) &&
+      firstPage.some((t) => t.snapshot === "captured" && t.image !== null) &&
+      openedRequests.length === 0,
+    `the wall opens on page 1 already captured, with no new request for it: ${firstPage.map((t) => `#${t.order} ${t.snapshot}`).join(", ")}`,
+  );
+
+  await page.waitForFunction(
+    () =>
+      Number(
+        document
+          .querySelector("[data-captures-in-flight]")
+          ?.getAttribute("data-captures-in-flight") ?? 0,
+      ) > 0,
+    null,
+    { timeout: 10_000 },
+  );
+  const live = firstPage.find((t) => t.snapshot === "captured");
+  check(live, "page 1 has a captured tile to watch live");
+  await page
+    .locator(`[data-testid="wall-tile"][data-order="${live.order}"]`)
+    .getByRole("button", { name: /^Watch camera .* live/ })
+    .click();
+  const player = page.getByRole("dialog", { name: /^Live camera/ });
+  await player.waitFor();
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("[data-captures-in-flight]")
+        ?.getAttribute("data-captures-in-flight") === "0",
+    null,
+    { timeout: 2000 },
+  );
+  const pausedMark = streams.mark();
+  const pausedTiles = await readTiles(page);
+  await page.waitForTimeout(4000);
+  const duringPlayer = streams
+    .since(pausedMark)
+    .entries.filter((e) => e.stream !== live.stream);
+  check(
+    (await inFlightNow(page)) === 0 &&
+      duringPlayer.length === 0 &&
+      pausedTiles.every((t) => t.snapshot !== "capturing"),
+    `while the live player is open over the wall, no capture runs: in flight 0, ${duringPlayer.length} requests for other cameras in 4 s`,
+  );
+
+  const resumeMark = streams.mark();
+  await page.keyboard.press("Escape");
+  await player.waitFor({ state: "detached" });
+  await page.waitForFunction(
+    () =>
+      Number(
+        document
+          .querySelector("[data-captures-in-flight]")
+          ?.getAttribute("data-captures-in-flight") ?? 0,
+      ) > 0,
+    null,
+    { timeout: 5000 },
+  );
+  await page.waitForTimeout(1500);
+  const resumed = streams
+    .since(resumeMark)
+    .entries.filter((e) => e.stream !== live.stream);
+  check(
+    resumed.length > 0,
+    `closing the player resumes the wall: ${resumed.length} requests for other cameras in the next 1.5 s`,
+  );
+  await page.getByRole("button", { name: "Close" }).click();
+  await wall.waitFor({ state: "detached" });
+  check(
+    pageErrors.length === 0,
+    `no uncaught page errors ${pageErrors.length ? JSON.stringify(pageErrors) : ""}`,
+  );
+  await context.close();
+}
+
 const browser = await chromium.launch({ channel: CHANNEL, headless: true });
 try {
   await desktop(browser);
   await phone(browser);
   await edgeCases(browser);
+  await prewarmAndPause(browser);
 } finally {
   await browser.close();
 }

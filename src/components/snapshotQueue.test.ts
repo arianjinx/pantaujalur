@@ -8,11 +8,16 @@ import type { Camera } from "#/domain/types";
 import type { StoredFrame } from "./frameStore";
 import {
   CameraOffline,
+  type CaptureOptions,
   capturePriority,
   createSnapshotQueue,
+  DEMAND_ALL,
+  DEMAND_NONE,
+  demandOf,
   FRAME_EXPIRES_AFTER_MS,
   makeSnapshotQueue,
   RECHECK_AFTER_MS,
+  type SnapshotDemand,
   STALE_AFTER_MS,
 } from "./snapshotQueue";
 
@@ -32,6 +37,7 @@ function cameras(count: number): Camera[] {
 type Call = {
   id: string;
   signal: AbortSignal;
+  fresh: boolean;
   done: boolean;
   succeed: (endedAt?: Date) => StoredFrame;
   fail: () => void;
@@ -42,7 +48,11 @@ function fakeCapture(clock: () => number) {
   const calls: Call[] = [];
   let running = 0;
   let maxRunning = 0;
-  const capture = (camera: Camera, signal: AbortSignal) =>
+  const capture = (
+    camera: Camera,
+    signal: AbortSignal,
+    options: CaptureOptions,
+  ) =>
     new Promise<StoredFrame>((resolve, reject) => {
       running++;
       maxRunning = Math.max(maxRunning, running);
@@ -57,6 +67,7 @@ function fakeCapture(clock: () => number) {
       const call: Call = {
         id: camera.id,
         signal,
+        fresh: options.fresh,
         done: false,
         succeed: (endedAt?: Date) => {
           settle();
@@ -102,6 +113,7 @@ function setup(
   cached: Record<string, StoredFrame> = {},
   start = 100 * MINUTE,
   failures: Record<string, Date> = {},
+  demand?: SnapshotDemand,
 ) {
   let clock = start;
   const fake = fakeCapture(() => clock);
@@ -114,6 +126,7 @@ function setup(
     cached: new Map(Object.entries(cached)),
     failures: new Map(Object.entries(failures)),
     capture: fake.capture,
+    ...(demand ? { demand } : {}),
     persist: (id, frame) => persisted.push({ id, frame }),
     persistFailure: (id, at) => failuresPersisted.push({ id, at }),
     now: () => clock,
@@ -424,6 +437,138 @@ describe("staleness", () => {
     fake.call("cam-1").succeed();
     await flush();
     expect(failuresPersisted.at(-1)).toEqual({ id: "cam-1", at: null });
+  });
+});
+
+describe("demand", () => {
+  const now = 100 * MINUTE;
+
+  test("a page demand starts only the pending cameras on that page", async () => {
+    const { fake, kind } = setup(
+      6,
+      { "cam-1": frameAt(now - MINUTE) },
+      now,
+      {},
+      demandOf(["cam-1", "cam-2", "cam-3"]),
+    );
+    expect(fake.ids()).toEqual(["cam-2", "cam-3"]);
+    expect(kind("cam-4")).toBe("pending");
+    await completeAll(fake);
+    expect(fake.ids()).toEqual(["cam-2", "cam-3"]);
+  });
+
+  test("no demand starts nothing, and demanding everything starts three", () => {
+    const { fake, queue } = setup(6, {}, now, {}, DEMAND_NONE);
+    expect(fake.calls).toHaveLength(0);
+    queue.demand(DEMAND_ALL);
+    expect(fake.ids()).toEqual(["cam-1", "cam-2", "cam-3"]);
+  });
+
+  test("a tapped camera starts outside the page demand", () => {
+    const { fake, queue } = setup(6, {}, now, {}, demandOf(["cam-1"]));
+    queue.refresh("cam-5");
+    expect(fake.ids()).toEqual(["cam-1", "cam-5"]);
+  });
+
+  test("narrowing the demand lets the captures in flight finish and starts nothing else", async () => {
+    const { fake, queue, kind, persisted } = setup(6, {}, now);
+    queue.demand(demandOf(["cam-1"]));
+    fake.call("cam-2").succeed();
+    await flush();
+    expect(kind("cam-2")).toBe("captured");
+    expect(persisted.map((p) => p.id)).toEqual(["cam-2"]);
+    expect(fake.ids()).toEqual(["cam-1", "cam-2", "cam-3"]);
+  });
+});
+
+describe("pause", () => {
+  const now = 100 * MINUTE;
+  const stale = frameAt(now - 16 * MINUTE);
+
+  test("pausing interrupts the captures in flight and puts them back with their old frame", async () => {
+    const { fake, queue, kind, shown, persisted } = setup(
+      5,
+      { "cam-1": stale },
+      now,
+    );
+    const inFlight = fake.calls.slice();
+    queue.pause();
+    expect(["cam-1", "cam-2", "cam-3"].map(kind)).toEqual([
+      "pending",
+      "pending",
+      "pending",
+    ]);
+    expect(shown("cam-1")?.capturedAt).toEqual(stale.capturedAt);
+    await flush();
+    expect(inFlight.every((c) => c.signal.aborted)).toBe(true);
+    expect(fake.calls).toHaveLength(3);
+    queue.refreshStale();
+    queue.refreshAll();
+    await flush();
+    expect(fake.calls).toHaveLength(3);
+    expect(persisted).toEqual([]);
+  });
+
+  test("a capture that answers after the pause is dropped", async () => {
+    const { fake, queue, kind, persisted } = setup(2, {}, now);
+    const late = fake.call("cam-1");
+    queue.pause();
+    late.succeed();
+    await flush();
+    expect(kind("cam-1")).toBe("pending");
+    expect(persisted).toEqual([]);
+  });
+
+  test("resuming starts the interrupted cameras again, first in line", async () => {
+    const { fake, queue } = setup(6, {}, now);
+    queue.pause();
+    await flush();
+    queue.demand(DEMAND_ALL);
+    expect(fake.ids()).toEqual([
+      "cam-1",
+      "cam-2",
+      "cam-3",
+      "cam-1",
+      "cam-2",
+      "cam-3",
+    ]);
+    await completeAll(fake);
+    expect(fake.maxRunning()).toBe(3);
+    expect(fake.calls).toHaveLength(9);
+  });
+});
+
+describe("fresh", () => {
+  const now = 100 * MINUTE;
+
+  test("a tap and refresh all ask for a fresh frame; a first capture and a stale recapture do not", async () => {
+    const { fake, queue, advance } = setup(2, {}, now);
+    await completeAll(fake);
+    queue.refresh("cam-1");
+    fake.call("cam-1").succeed();
+    await flush();
+    queue.refreshAll();
+    await completeAll(fake);
+    advance(STALE_AFTER_MS + 1);
+    queue.refreshStale();
+    expect(fake.calls.map((c) => `${c.id} ${c.fresh}`)).toEqual([
+      "cam-1 false",
+      "cam-2 false",
+      "cam-1 true",
+      "cam-1 true",
+      "cam-2 true",
+      "cam-1 false",
+      "cam-2 false",
+    ]);
+  });
+
+  test("a fresh capture interrupted by a pause is fresh again when it resumes", async () => {
+    const { fake, queue } = setup(1, { "cam-1": frameAt(now - MINUTE) }, now);
+    queue.refresh("cam-1");
+    queue.pause();
+    await flush();
+    queue.demand(DEMAND_ALL);
+    expect(fake.calls.map((c) => c.fresh)).toEqual([true, true]);
   });
 });
 
