@@ -11,7 +11,11 @@ import {
 } from "../components/frameStore";
 import type { Keyframe } from "../components/keyframe";
 import { canDecodeKeyframes, keyframeJpeg } from "../components/keyframeImage";
-import { canUseMediaSource, claimLiveStart } from "../components/liveStart";
+import {
+  canUseMediaSource,
+  claimLiveStart,
+  PLAYLIST_FIRST_BYTE_MS,
+} from "../components/liveStart";
 import { loadHls } from "../components/loadHls";
 import { streamLoaders } from "../components/streamLoaders";
 import { Camera } from "../domain/types";
@@ -102,6 +106,12 @@ export const PlayStream = Mount.makeStream(
         const Hls = yield* Effect.promise(loadHls);
         if (live && Hls.isSupported()) {
           const hls = new Hls({
+            manifestLoadPolicy: {
+              default: {
+                ...Hls.DefaultConfig.manifestLoadPolicy.default,
+                maxTimeToFirstByteMs: PLAYLIST_FIRST_BYTE_MS,
+              },
+            },
             ...streamLoaders({
               takePlaylist: live.takePlaylist,
               takeFragment: live.takeFragment,

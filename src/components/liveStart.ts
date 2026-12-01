@@ -5,6 +5,7 @@ import type { EarlyFragment, EarlyPlaylist } from "./streamLoaders";
 const SEGMENTS_BEHIND_NEWEST = 2;
 const CLICK_WITHIN_MS = 1_000;
 const ADOPT_WITHIN_MS = 10_000;
+export const PLAYLIST_FIRST_BYTE_MS = 8_000;
 const UNSUPPORTED_TAGS = [
   "#EXT-X-ENDLIST",
   "#EXT-X-BYTERANGE",
@@ -62,7 +63,13 @@ function begin(streamId: string): LiveStart {
   let adopted = false;
   const startedAt = performance.now();
   const plan = (async (): Promise<LivePlan | { failedWith: number } | null> => {
-    const response = await fetch(playlistUrl, { signal });
+    const tooSlow = setTimeout(
+      () => controller.abort(),
+      PLAYLIST_FIRST_BYTE_MS,
+    );
+    const response = await fetch(playlistUrl, { signal }).finally(() =>
+      clearTimeout(tooSlow),
+    );
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
       return { failedWith: response.status };
