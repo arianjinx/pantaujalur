@@ -17,7 +17,6 @@ import { CameraOffline } from "./snapshotQueue";
 
 export const TIMEOUT_MS = 60_000;
 
-export const RETRY_DELAYS_MS = [2_000, 5_000] as const;
 export const PLAYLIST_TIMEOUT_MS = 15_000;
 const FRAME_TIMEOUT_MS = 25_000;
 
@@ -62,20 +61,10 @@ function singleSegmentPlaylist(url: string, duration: number) {
   ].join("\n");
 }
 
-export const withRetries = <A, E, R>(
+export const withTimeout = <A, E, R>(
   once: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | CaptureTimedOut, R> =>
-  Effect.gen(function* () {
-    for (const delayMs of RETRY_DELAYS_MS) {
-      const result = yield* Effect.result(once);
-      if (result._tag === "Success") return result.success;
-      if (result.failure instanceof CameraOffline)
-        return yield* Effect.fail(result.failure);
-      yield* Effect.logDebug("Capture failed, retrying", result.failure);
-      yield* Effect.sleep(delayMs);
-    }
-    return yield* once;
-  }).pipe(
+  once.pipe(
     Effect.timeoutOrElse({
       duration: TIMEOUT_MS,
       orElse: () =>
@@ -277,7 +266,7 @@ const captureOnce = (camera: Camera, fresh: boolean) =>
   });
 
 export const captureFrame = (camera: Camera, options: CaptureOptions = {}) =>
-  withRetries(captureOnce(camera, options.fresh === true)).pipe(
+  withTimeout(captureOnce(camera, options.fresh === true)).pipe(
     Effect.annotateLogs("streamId", camera.streamId),
   );
 

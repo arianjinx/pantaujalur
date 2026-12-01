@@ -17,6 +17,7 @@ import {
   FRAME_EXPIRES_AFTER_MS,
   makeSnapshotQueue,
   RECHECK_AFTER_MS,
+  RETRY_DELAYS_MS,
   type SnapshotDemand,
   STALE_AFTER_MS,
 } from "./snapshotQueue";
@@ -126,6 +127,7 @@ function setup(
     cached: new Map(Object.entries(cached)),
     failures: new Map(Object.entries(failures)),
     capture: fake.capture,
+    retryDelaysMs: [],
     ...(demand ? { demand } : {}),
     persist: (id, frame) => persisted.push({ id, frame }),
     persistFailure: (id, at) => failuresPersisted.push({ id, at }),
@@ -671,6 +673,90 @@ describe("makeSnapshotQueue on the Effect clock", () => {
         const expired = queue.snapshots().get("cam-1");
         expect(expired?.kind).toBe("offline");
         expect(expired?.kind === "offline" && expired.previous).toBeUndefined();
+      }),
+    ));
+
+  test("a failed try frees its slot while it waits 2 s, then 5 s, to try again", () =>
+    timed(
+      Effect.gen(function* () {
+        const tries: { id: string; at: number; fresh: boolean }[] = [];
+        let failing = true;
+        const queue = yield* makeSnapshotQueue({
+          cameras: cameras(4),
+          urls,
+          capture: (camera, { fresh }) =>
+            Effect.gen(function* () {
+              const at = yield* Clock.currentTimeMillis;
+              tries.push({ id: camera.id, at, fresh });
+              if (camera.id === "cam-1" && failing)
+                return yield* Effect.fail(new Error("HTTP 502"));
+              return { blob: new Blob(["x"]), capturedAt: new Date(at) };
+            }),
+        });
+        expect(RETRY_DELAYS_MS).toEqual([2_000, 5_000]);
+        const of = (id: string) => tries.filter((t) => t.id === id);
+        expect(of("cam-4").map((t) => t.at)).toEqual([0]);
+        expect(queue.snapshots().get("cam-1")?.kind).toBe("capturing");
+        yield* TestClock.adjust(1_999);
+        expect(of("cam-1").map((t) => t.at)).toEqual([0]);
+        yield* TestClock.adjust(1);
+        expect(of("cam-1").map((t) => t.at)).toEqual([0, 2_000]);
+        failing = false;
+        yield* TestClock.adjust(4_999);
+        expect(of("cam-1").map((t) => t.at)).toEqual([0, 2_000]);
+        yield* TestClock.adjust(1);
+        expect(of("cam-1").map((t) => t.at)).toEqual([0, 2_000, 7_000]);
+        expect(queue.snapshots().get("cam-1")?.kind).toBe("captured");
+      }),
+    ));
+
+  test("after the third failed try a camera shows offline and is not tried again", () =>
+    timed(
+      Effect.gen(function* () {
+        let tries = 0;
+        const queue = yield* makeSnapshotQueue({
+          cameras: cameras(1),
+          urls,
+          capture: () =>
+            Effect.suspend(() => {
+              tries++;
+              return Effect.fail(new Error("HTTP 502"));
+            }),
+        });
+        yield* TestClock.adjust(60_000);
+        expect(tries).toBe(3);
+        expect(queue.snapshots().get("cam-1")?.kind).toBe("offline");
+      }),
+    ));
+
+  test("an offline answer is not tried again, and a retry keeps the click's fresh ask", () =>
+    timed(
+      Effect.gen(function* () {
+        const tries: { id: string; fresh: boolean }[] = [];
+        const queue = yield* makeSnapshotQueue({
+          cameras: cameras(2),
+          urls,
+          demand: demandOf([]),
+          capture: (camera, { fresh }) =>
+            Effect.suspend(() => {
+              tries.push({ id: camera.id, fresh });
+              return Effect.fail(
+                camera.id === "cam-1"
+                  ? new CameraOffline("HTTP 404")
+                  : new Error("HTTP 502"),
+              );
+            }),
+        });
+        yield* queue.refresh("cam-1");
+        yield* queue.refresh("cam-2");
+        yield* TestClock.adjust(60_000);
+        expect(tries).toEqual([
+          { id: "cam-1", fresh: true },
+          { id: "cam-2", fresh: true },
+          { id: "cam-2", fresh: true },
+          { id: "cam-2", fresh: true },
+        ]);
+        expect(queue.snapshots().get("cam-1")?.kind).toBe("offline");
       }),
     ));
 

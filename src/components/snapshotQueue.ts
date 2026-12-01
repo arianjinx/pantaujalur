@@ -1,4 +1,4 @@
-import { Clock, Effect, Exit, Scope, Stream } from "effect";
+import { type Cause, Clock, Effect, Exit, Scope, Stream } from "effect";
 import * as Queue from "effect/Queue";
 
 import type { Camera } from "#/domain/types";
@@ -49,6 +49,8 @@ export class CameraOffline extends Error {}
 
 export const MAX_CONCURRENT_CAPTURES = 3;
 
+export const RETRY_DELAYS_MS = [2_000, 5_000] as const;
+
 export const STALE_AFTER_MS = 15 * 60_000;
 
 export const RECHECK_AFTER_MS = 5 * 60_000;
@@ -84,6 +86,7 @@ export type SnapshotQueueOptions = {
   persistFailure?: (cameraId: string, at: Date | null) => void;
   now?: () => number;
   urls?: Urls;
+  retryDelaysMs?: readonly number[];
 };
 
 export interface SnapshotQueue {
@@ -107,6 +110,7 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
   persistFailure = () => {},
   now: nowOption,
   urls = URL,
+  retryDelaysMs = RETRY_DELAYS_MS,
 }: SnapshotQueueOptions) {
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
@@ -145,6 +149,8 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
   let demanded = demandedSet(demand);
   const asked = new Set<string>();
   const inFlight = new Set<string>();
+  const failedTries = new Map<string, { count: number; fresh: boolean }>();
+  const retryReady: string[] = [];
   const listeners = new Set<() => void>();
   let closed = false;
 
@@ -193,6 +199,8 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
   }
 
   function next(): string | undefined {
+    const retry = retryReady.shift();
+    if (retry !== undefined) return retry;
     if (demand.kind === "none") return undefined;
     const isPending = (id: string) => snapshots.get(id)?.kind === "pending";
     urgent = urgent.filter(isPending);
@@ -213,6 +221,31 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
       inFlight.delete(id);
       if (closed) return Effect.void;
       const previous = frameOf(id);
+      const tries = failedTries.get(id) ?? { count: 0, fresh: false };
+      failedTries.delete(id);
+      const delayMs = retryDelaysMs[tries.count];
+      if (
+        Exit.isFailure(exit) &&
+        delayMs !== undefined &&
+        !isOffline(exit.cause)
+      ) {
+        failedTries.set(id, { ...tries, count: tries.count + 1 });
+        return Effect.andThen(
+          Effect.forkIn(
+            Effect.sleep(delayMs).pipe(
+              Effect.andThen(
+                Effect.suspend(() => {
+                  retryReady.push(id);
+                  return pump;
+                }),
+              ),
+            ),
+            scope,
+            { startImmediately: true },
+          ),
+          pump,
+        );
+      }
       if (Exit.isSuccess(exit)) {
         persist(id, exit.value);
         persistFailure(id, null);
@@ -220,11 +253,7 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
         update(id, { kind: "captured", frame: toFrame(exit.value) });
       } else {
         const at = new Date(now());
-        const offline = exit.cause.reasons.some(
-          (reason) =>
-            reason._tag === "Fail" && reason.error instanceof CameraOffline,
-        );
-        if (offline) persistFailure(id, at);
+        if (isOffline(exit.cause)) persistFailure(id, at);
         update(id, { kind: "offline", ...withPrevious(previous), at });
       }
       return pump;
@@ -235,9 +264,12 @@ export const makeSnapshotQueue = Effect.fnUntraced(function* ({
       const camera = byId.get(id);
       if (!camera) return Effect.void;
       inFlight.add(id);
+      const retrying = failedTries.get(id);
+      const fresh = retrying ? retrying.fresh : asked.delete(id);
+      if (!retrying) failedTries.set(id, { count: 0, fresh });
       update(id, { kind: "capturing", ...withPrevious(frameOf(id)) });
       return Effect.forkIn(
-        capture(camera, { fresh: asked.delete(id) }).pipe(
+        capture(camera, { fresh }).pipe(
           Effect.exit,
           Effect.flatMap((exit) => finish(id, exit)),
         ),
@@ -347,6 +379,12 @@ export function createSnapshotQueue({
       Effect.runFork(Scope.close(scope, Exit.void));
     },
   };
+}
+
+function isOffline(cause: Cause.Cause<unknown>) {
+  return cause.reasons.some(
+    (reason) => reason._tag === "Fail" && reason.error instanceof CameraOffline,
+  );
 }
 
 function demandedSet(demand: SnapshotDemand): ReadonlySet<string> | null {
