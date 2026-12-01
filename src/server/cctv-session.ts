@@ -11,6 +11,7 @@ type Session = { cookie: string; createdAt: number };
 export const SESSION_REJECTED = Symbol("session rejected");
 
 let current: Session | null = null;
+let opening: Promise<Session> | null = null;
 
 export class CctvUnavailable extends Error {}
 
@@ -66,8 +67,15 @@ async function sessionReplacing(stale: Session | null): Promise<Session> {
   ) {
     return current;
   }
-  current = await openSession();
-  return current;
+  opening ??= openSession()
+    .then((session) => {
+      current = session;
+      return session;
+    })
+    .finally(() => {
+      opening = null;
+    });
+  return opening;
 }
 
 function headersFor(session: Session): Record<string, string> {

@@ -74,15 +74,17 @@ describe("withCctvSession", () => {
     expect(sessionsOpened).toBe(2);
   });
 
-  test("concurrent rejections each retry with a session upstream accepts", async () => {
+  test("concurrent rejections share one new session upstream accepts", async () => {
     const acceptAnyButT2 = async (headers: Record<string, string>) =>
       headers.Cookie.includes("NANCY_TOKEN_W=t2") ? SESSION_REJECTED : headers;
+    const before = sessionsOpened;
     const results = await Promise.all(
       [1, 2, 3].map(() => withCctvSession(acceptAnyButT2)),
     );
     expect(results.some((h) => h.Cookie.includes("NANCY_TOKEN_W=t2"))).toBe(
       false,
     );
+    expect(sessionsOpened).toBe(before + 1);
   });
 
   test("fails when upstream also rejects the fresh session", async () => {
