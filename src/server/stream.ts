@@ -6,6 +6,7 @@ export async function streamFile(file: string): Promise<Response> {
   if (!STREAM_FILE.test(file)) {
     return new Response("Invalid stream file name", { status: 400 });
   }
+  const startedAt = Date.now();
   const upstream = await withCctvSession(async (headers) => {
     const response = await cctvFetch(`/cctv-stream/streams/${file}`, {
       headers,
@@ -18,7 +19,10 @@ export async function streamFile(file: string): Promise<Response> {
     await upstream.body?.cancel();
     const reason =
       upstream.status === 404 ? "Stream is offline" : "Upstream stream error";
-    return new Response(reason, { status: upstream.status });
+    return new Response(reason, {
+      status: upstream.status,
+      headers: { "Server-Timing": upstreamTiming(startedAt) },
+    });
   }
   const isPlaylist = file.endsWith(".m3u8");
   const headers = new Headers({
@@ -26,9 +30,14 @@ export async function streamFile(file: string): Promise<Response> {
       upstream.headers.get("Content-Type") ??
       (isPlaylist ? "application/vnd.apple.mpegurl" : "video/mp2t"),
     "Cache-Control": isPlaylist ? "no-cache" : "public, max-age=60",
+    "Server-Timing": upstreamTiming(startedAt),
   });
 
   const lastModified = upstream.headers.get("Last-Modified");
   if (lastModified) headers.set("Last-Modified", lastModified);
   return new Response(upstream.body, { headers });
+}
+
+function upstreamTiming(startedAt: number) {
+  return `upstream;dur=${Date.now() - startedAt}`;
 }
