@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
+import routes from "../../testdata/routes.json";
+import { camerasAlongRoute } from "../domain/cameras-along-route";
 import type { Place } from "../domain/types";
 import {
   EMPTY_PLACES,
+  EXAMPLE_TRIP,
+  exampleTrip,
   forgetTrip,
   parsePlaces,
   placeSuggestions,
@@ -219,5 +223,46 @@ describe("parsePlaces", () => {
     expect(
       parsePlaces(JSON.stringify({ ...EMPTY_PLACES, version: 2 })),
     ).toEqual(EMPTY_PLACES);
+  });
+});
+
+describe("example trip", () => {
+  const recorded = routes.trips.find((t) => t.id === "stasiun-ub");
+
+  test("is the recorded Stasiun Malang to Universitas Brawijaya trip", () => {
+    expect(recorded?.origin).toEqual(EXAMPLE_TRIP.origin.position);
+    expect(recorded?.destination).toEqual(EXAMPLE_TRIP.destination.position);
+  });
+
+  test("its recorded route passes recorded cameras", async () => {
+    const { cameras } = await Bun.file(
+      new URL("../../testdata/cameras.json", import.meta.url),
+    ).json();
+    const onRoute = camerasAlongRoute(
+      {
+        path: recorded?.path ?? [],
+        distanceM: recorded?.distance_m ?? 0,
+        durationS: recorded?.duration_s ?? 0,
+      },
+      cameras,
+      100,
+    );
+    expect(onRoute).toHaveLength(35);
+  });
+
+  test("shows until the first trip, and again once every trip is forgotten", () => {
+    expect(exampleTrip(EMPTY_PLACES)).toBe(EXAMPLE_TRIP);
+    const saved = savePlace(EMPTY_PLACES, "Home", station, "home");
+    expect(exampleTrip({ ...saved, recentTrips: [] })).toBe(EXAMPLE_TRIP);
+    const traveled = recordTrip(
+      EMPTY_PLACES,
+      EXAMPLE_TRIP.origin,
+      EXAMPLE_TRIP.destination,
+      1,
+    );
+    expect(exampleTrip(traveled)).toBeNull();
+    expect(exampleTrip(forgetTrip(traveled, traveled.recentTrips[0]))).toBe(
+      EXAMPLE_TRIP,
+    );
   });
 });

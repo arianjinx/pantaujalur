@@ -81,6 +81,13 @@ try {
     (await page.getByRole("region", { name: "Your trips" }).count()) === 0,
     "a first visit shows no trips",
   );
+  check(
+    await page
+      .getByRole("region", { name: "Try an example" })
+      .getByRole("button", { name: /^Example Stasiun Malang → / })
+      .isVisible(),
+    "a first visit offers the example trip",
+  );
 
   await choosePlace(page, "origin", ORIGIN_QUERY);
   await choosePlace(page, "destination", DESTINATION_QUERY);

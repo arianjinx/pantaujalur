@@ -32,6 +32,7 @@ import {
   withoutShared,
 } from "../gmaps/gmaps-link";
 import {
+  exampleTrip,
   forgetTrip,
   parsePlaces,
   PLACES_KEY,
@@ -326,11 +327,14 @@ type H = Html.H<AppMessage>;
 
 function YourTrips(h: H, model: AppModel) {
   const { places } = model;
-  if (places.recentTrips.length === 0 && places.saved.length === 0)
-    return false;
+  const example = exampleTrip(places);
+  const heading =
+    places.recentTrips.length === 0 && places.saved.length === 0
+      ? "Try an example"
+      : "Your trips";
   return h.section
     .class("space-y-2")
-    .attr("aria-label", "Your trips")
+    .attr("aria-label", heading)
     .children(
       h.div
         .class("flex items-center justify-between gap-2")
@@ -339,7 +343,7 @@ function YourTrips(h: H, model: AppModel) {
             .class(
               "text-xs font-semibold tracking-wide text-slate-500 uppercase",
             )
-            .children("Your trips"),
+            .children(heading),
           places.saved.length > 0 &&
             h.button
               .attr("type", "button")
@@ -385,6 +389,30 @@ function YourTrips(h: H, model: AppModel) {
               );
           }),
         ),
+      example &&
+        h.button
+          .attrs({
+            type: "button",
+            "data-testid": "example-trip",
+          })
+          .class(
+            "flex min-h-11 w-full items-center gap-2 rounded-full border border-dashed border-slate-400 bg-white py-1.5 pr-4 pl-1.5 text-left text-sm font-medium text-slate-800 hover:bg-slate-50",
+          )
+          .on(
+            "click",
+            Msg.ClickedTrip({
+              origin: example.origin,
+              destination: example.destination,
+            }),
+          )
+          .children(
+            h.span
+              .class(
+                "shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900",
+              )
+              .children("Example"),
+            h.span.class("min-w-0").children(example.name),
+          ),
       model.managing && ManagePlaces(h, model),
     );
 }

@@ -206,6 +206,26 @@ export function placeSuggestions(
   return [...saved, ...recent].filter(matches);
 }
 
+export const EXAMPLE_TRIP = {
+  name: "Stasiun Malang → Universitas Brawijaya",
+  origin: {
+    label:
+      "Stasiun Malang Bangunan Lama, Jalan Trunojoyo, RW. 08, KEL. KIDUL DALEM, KOTA MALANG, Kiduldalem, Klojen, Jawa Timur, 65111, Indonesia",
+    position: { lat: -7.9775053, lng: 112.6370284 },
+    source: "search",
+  },
+  destination: {
+    label:
+      "Universitas Brawijaya, Jalan Bunga Andong Barat, Jatimulyo, Kota Malang, Lowokwaru, Jawa Timur, 65145, Indonesia",
+    position: { lat: -7.9517994, lng: 112.6138388 },
+    source: "search",
+  },
+} as const satisfies { name: string; origin: Place; destination: Place };
+
+export function exampleTrip(state: PlacesState) {
+  return state.recentTrips.length === 0 ? EXAMPLE_TRIP : null;
+}
+
 export function parsePlaces(raw: string | null): PlacesState {
   if (raw === null) return EMPTY_PLACES;
   const parsed = decodePlaces(raw);
