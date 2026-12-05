@@ -29,6 +29,16 @@ A speed number counts only when measured this way:
 
 ## Evidence
 
+### 2026-12-05 Effect 4.2, with Effect UI from the effect package
+
+- Commit `d20374d`, against `8296b87`. Machine: an Amp orb, `linux 6.1.189+`, 2 cores. No rung moved, and none was meant to.
+- What changed: `effect` went from 4.1.6 to 4.2.0, which ships Effect UI as `effect/ui`. The `@effect/ui` snapshot from pkg.pr.new is gone, so every package is a registry version again. `bun run typecheck` now runs `tsc -b`, because `bun check` reports 57 errors on a component's `queries` where `tsc` 7.0.2 reports none. The commit message has the detail.
+- Gate: `scripts/verify.sh` printed `verify: green`, with 133 tests passing.
+- `scripts/score --no-gate --all` on both commits: R1 1881/1881, R2 18/22, R3 6/6 and R8 52/166, each with the same failing checks.
+- `SCORE_UI=1 BROWSER_CHANNEL=chromium scripts/score --no-gate --all` with `bun run dev` from each tree, Playwright chromium 1255: R4 0/12 and R6 68/87 on both, the same failing checks. R6 here has 87 checks, not the table's 77, with the same 19 misses: the dark scheme and 18 targets under 44 px. The table keeps the number from `f134ff9`.
+- Size, not speed: the five scripts `index.html` loads went from 125.10 to 130.37 kB gzip. All JS went from 299.82 to 305.05 kB gzip. No speed claim is made, and R7 was not run.
+- Not measured: R5, because the city refuses this network, and R7.
+
 ### 2026-11-30 the wall in one request per camera, the player from the press
 
 - Commits `7175ddf` to `1c91956`, against `5f2dfed`. The owner's rule for this step: no gain may add load on the city or cost on Cloudflare.
