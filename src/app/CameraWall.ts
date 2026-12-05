@@ -1,7 +1,7 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import { Effect, Schema, Stream } from "effect";
 import * as Queue from "effect/Queue";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { capturePriority, isStale } from "../components/snapshotQueue";
 import { Camera, CameraOnRoute, Place, Route } from "../domain/types";

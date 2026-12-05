@@ -1,7 +1,7 @@
-import { Command, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand } from "@effect/ui/html";
 import { Effect, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { Command, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 
 import { Place } from "../domain/types";
 import { PlaceField } from "../flow/route-flow";
@@ -326,7 +326,7 @@ export const PlaceInput = PlaceInputDef.make({
                         savedName !== undefined
                           ? `Rename ${savedName}`
                           : `Save ${field} as…`,
-                      "aria-expanded": String(model.saving),
+                      "aria-expanded": `${model.saving}`,
                     })
                     .on("click", Msg.ClickedStar())
                     .children(StarIcon(h, savedName !== undefined)),

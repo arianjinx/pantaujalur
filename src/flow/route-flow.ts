@@ -1,5 +1,5 @@
-import { UiSchema } from "@effect/ui";
 import { Schema } from "effect";
+import { UiSchema } from "effect/ui";
 
 import { Camera, type LatLng, pinLabel, Place } from "../domain/types";
 

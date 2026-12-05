@@ -1,5 +1,5 @@
-import { Query } from "@effect/ui";
 import { Effect, Schema } from "effect";
+import { Query } from "effect/ui";
 
 import { API, NoRoute, PointLabel, Unavailable } from "../api/contract";
 import { getJson } from "../client/api";

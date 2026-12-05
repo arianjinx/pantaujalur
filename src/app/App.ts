@@ -1,8 +1,8 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { Effect, Layer, Schema, Stream } from "effect";
 import * as Queue from "effect/Queue";
 import { AsyncResult } from "effect/reactivity";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 
 import { loadHls } from "../components/loadHls";
 import { camerasAlongRoute } from "../domain/cameras-along-route";

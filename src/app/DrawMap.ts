@@ -1,6 +1,6 @@
-import { Mount, UiSchema } from "@effect/ui";
 import { Effect, Schema, Stream } from "effect";
 import * as Queue from "effect/Queue";
+import { Mount, UiSchema } from "effect/ui";
 import type * as L from "leaflet";
 
 import {

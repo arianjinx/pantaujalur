@@ -1,7 +1,7 @@
-import { Mount, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import { Effect, Schema, Stream } from "effect";
 import * as Queue from "effect/Queue";
+import { Mount, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { streamUrl } from "../api/contract";
 import {

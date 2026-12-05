@@ -1,4 +1,3 @@
-import { Command, Subscription } from "@effect/ui";
 import {
   Context,
   Deferred,
@@ -10,6 +9,7 @@ import {
   Scope,
   Stream,
 } from "effect";
+import { Command, Subscription } from "effect/ui";
 
 import type {
   SnapshotDemand,

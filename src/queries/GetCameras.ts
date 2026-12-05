@@ -1,5 +1,5 @@
-import { Query } from "@effect/ui";
 import { Effect } from "effect";
+import { Query } from "effect/ui";
 
 import { API, Cameras, NoRoute, Unavailable } from "../api/contract";
 import { getJson, retrying } from "../client/api";
@@ -10,7 +10,6 @@ const toUnavailable = (error: Unavailable | NoRoute) =>
     : new Unavailable({ message: error.message });
 
 export class GetCameras extends Query.Service<GetCameras>()("city/GetCameras", {
-  args: {},
   success: Cameras,
   error: Unavailable,
   staleTime: "30 minutes",
