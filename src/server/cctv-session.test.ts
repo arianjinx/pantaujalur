@@ -8,22 +8,33 @@ import {
   test,
 } from "bun:test";
 
+import { getCameras } from "./cctv-cameras";
 import {
   cctvFetch,
+  CctvTimeout,
   cctvUnavailableResponse,
   SESSION_REJECTED,
   withCctvSession,
 } from "./cctv-session";
 
 const realFetch = globalThis.fetch;
+const realTimeout = AbortSignal.timeout;
 let sessionsOpened = 0;
 let mapPageBlocked = false;
+let stalledPath: string | null = null;
 const requests: Request[] = [];
+
+const neverAnswered = (signal: AbortSignal | null | undefined) =>
+  new Promise<Response>((_, reject) =>
+    signal?.addEventListener("abort", () => reject(signal.reason)),
+  );
 
 globalThis.fetch = mock(
   async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
     requests.push(request);
+    if (stalledPath !== null && request.url.endsWith(stalledPath))
+      return neverAnswered(init?.signal);
     if (!request.url.endsWith("/sebaran-cctv")) return new Response("ok");
     if (mapPageBlocked)
       return new Response("Forbidden", {
@@ -45,6 +56,7 @@ globalThis.fetch = mock(
 
 afterAll(() => {
   globalThis.fetch = realFetch;
+  AbortSignal.timeout = realTimeout;
 });
 
 function acceptOnly(token: string) {
@@ -104,6 +116,31 @@ describe("withCctvSession", () => {
     expect(await response.text()).toBe(
       "Could not open a CCTV session: HTTP 403, server nginx, no cookies",
     );
+  });
+});
+
+describe("getCameras", () => {
+  const waitedMs: number[] = [];
+  beforeEach(() => {
+    waitedMs.length = 0;
+    AbortSignal.timeout = (ms: number) => {
+      waitedMs.push(ms);
+      return realTimeout(5);
+    };
+  });
+  afterEach(() => {
+    stalledPath = null;
+    AbortSignal.timeout = realTimeout;
+  });
+
+  test("gives up after 15 s with a CctvTimeout when the city takes the camera list request and never answers", async () => {
+    stalledPath = "/api/v2/get-cameras";
+    const failure = await getCameras().then(
+      () => new Error("unexpected success"),
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(CctvTimeout);
+    expect(waitedMs.at(-1)).toBe(15_000);
   });
 });
 

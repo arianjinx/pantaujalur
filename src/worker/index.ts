@@ -5,7 +5,7 @@ import { HttpApiBuilder } from "effect/http-api";
 import { API, NoRoute, Unavailable } from "../api/contract";
 import { PantauApi } from "../api/PantauApi";
 import { getCameras } from "../server/cctv-cameras";
-import { CctvUnavailable } from "../server/cctv-session";
+import { CctvTimeout, CctvUnavailable } from "../server/cctv-session";
 import { streamFrame } from "../server/frame";
 import {
   describePoint,
@@ -23,7 +23,12 @@ const city = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (error) => error }).pipe(
     Effect.catch((error) =>
       error instanceof CctvUnavailable
-        ? Effect.fail(new Unavailable({ message: error.message }))
+        ? Effect.fail(
+            new Unavailable({
+              message: error.message,
+              timedOut: error instanceof CctvTimeout,
+            }),
+          )
         : Effect.die(error),
     ),
   );

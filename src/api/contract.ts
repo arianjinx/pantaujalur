@@ -39,7 +39,7 @@ export { Place, Route };
 
 export class Unavailable extends Schema.TaggedError<Unavailable>()(
   "Unavailable",
-  { message: Schema.String },
+  { message: Schema.String, timedOut: Schema.optional(Schema.Boolean) },
   { httpApiStatus: 502 },
 ) {}
 

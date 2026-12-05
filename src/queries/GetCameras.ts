@@ -17,7 +17,10 @@ export class GetCameras extends Query.Service<GetCameras>()("city/GetCameras", {
   static readonly layer = this.toLayer(
     Effect.succeed(() =>
       getJson(Cameras, API.cameras).pipe(
-        retrying([1_000, 2_000, 4_000]),
+        retrying(
+          [1_000, 2_000, 4_000],
+          (error) => !(error instanceof Unavailable && error.timedOut),
+        ),
         Effect.mapError(toUnavailable),
       ),
     ),

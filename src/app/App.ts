@@ -108,6 +108,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedLiveCameraWall: { camera: Camera },
   RequestedCloseCameraWall: {},
   RequestedCloseCameraPlayer: {},
+  ClickedRetryCameras: {},
 });
 type AppMessage = typeof AppMessage.Type;
 
@@ -195,6 +196,10 @@ const StorePlaces = Command.make(
   { args: { places: PlacesState } },
   ({ places }) =>
     Effect.sync(() => writePlaces(places)).pipe(Effect.as(Component.noop)),
+);
+
+const RetryCameras = Command.make("RetryCameras", { args: {} }, () =>
+  GetCameras.invalidate().pipe(Effect.as(Component.noop)),
 );
 
 const ForgetSharedLink = Command.make("ForgetSharedLink", { args: {} }, () =>
@@ -718,6 +723,7 @@ export const AppNoDeps = AppDef.make({
         send({ type: "CAMERA_SELECTED", camera }),
       RequestedCloseCameraWall: () => send({ type: "WALL_CLOSED" }),
       RequestedCloseCameraPlayer: () => send({ type: "PLAYER_CLOSED" }),
+      ClickedRetryCameras: () => $.run(RetryCameras.make({})),
     });
   },
   subscriptions: ({ model, queries }) => {
@@ -808,9 +814,24 @@ export const AppNoDeps = AppDef.make({
             onEmit: placeInputEvents("destination"),
           }),
           AsyncResult.isFailure(camerasResult) &&
-            h.p
-              .class("text-sm text-red-600")
-              .children("Could not load the city camera list."),
+            h.div
+              .attr("role", "alert")
+              .class("flex items-center justify-between gap-3 text-sm")
+              .children(
+                h.p
+                  .class("text-red-600")
+                  .children("Could not load the city camera list."),
+                h.button
+                  .attr("type", "button")
+                  .class(
+                    "shrink-0 rounded-md border border-slate-300 px-2 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50",
+                  )
+                  .disabled(camerasResult.waiting)
+                  .on("click", Msg.ClickedRetryCameras())
+                  .children(
+                    camerasResult.waiting ? "Trying again…" : "Try again",
+                  ),
+              ),
           origin &&
             destination &&
             h.section
@@ -877,7 +898,15 @@ export const AppNoDeps = AppDef.make({
               .children(
                 `Watch all cameras on this route (${camerasOnRoute.length})`,
               ),
-          route && CameraList(h, camerasOnRoute, bufferM, selected?.id ?? null),
+          route &&
+            cameras &&
+            CameraList(h, camerasOnRoute, bufferM, selected?.id ?? null),
+          route &&
+            !cameras &&
+            !AsyncResult.isFailure(camerasResult) &&
+            h.p
+              .class("text-sm text-slate-500")
+              .children("Loading the city cameras…"),
         ),
       h.main
         .class(
