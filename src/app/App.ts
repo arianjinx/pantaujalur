@@ -1,4 +1,4 @@
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, Layer, Option, Schema, Stream } from "effect";
 import * as Queue from "effect/Queue";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
@@ -818,9 +818,20 @@ export const AppNoDeps = AppDef.make({
               .attr("role", "alert")
               .class("flex items-center justify-between gap-3 text-sm")
               .children(
-                h.p
-                  .class("text-red-600")
-                  .children("Could not load the city camera list."),
+                h.div.children(
+                  h.p
+                    .class("text-red-600")
+                    .children("Could not load the city camera list."),
+                  h.p
+                    .class("text-xs text-slate-500")
+                    .attr("data-testid", "cameras-error-reason")
+                    .children(
+                      Option.match(AsyncResult.error(camerasResult), {
+                        onNone: () => "The page could not tell why.",
+                        onSome: (error) => error.message,
+                      }),
+                    ),
+                ),
                 h.button
                   .attr("type", "button")
                   .class(
