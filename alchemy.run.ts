@@ -26,7 +26,7 @@ const relayEnv = (stage: string) => {
     : undefined;
 };
 
-export const Website = Cloudflare.Website.EffectUI(
+export const Website = Cloudflare.Website.Vite(
   "Website",
   Stage.pipe(
     Effect.map((stage) => ({
