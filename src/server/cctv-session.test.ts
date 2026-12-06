@@ -16,6 +16,7 @@ import {
   SESSION_REJECTED,
   withCctvSession,
 } from "./cctv-session";
+import { streamFile } from "./stream";
 
 const realFetch = globalThis.fetch;
 const realTimeout = AbortSignal.timeout;
@@ -119,7 +120,7 @@ describe("withCctvSession", () => {
   });
 });
 
-describe("getCameras", () => {
+describe("a city that takes a request and never answers", () => {
   const waitedMs: number[] = [];
   beforeEach(() => {
     waitedMs.length = 0;
@@ -136,6 +137,16 @@ describe("getCameras", () => {
   test("gives up after 15 s with a CctvTimeout when the city takes the camera list request and never answers", async () => {
     stalledPath = "/api/v2/get-cameras";
     const failure = await getCameras().then(
+      () => new Error("unexpected success"),
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(CctvTimeout);
+    expect(waitedMs.at(-1)).toBe(15_000);
+  });
+
+  test("gives up on a playlist after 15 s with a CctvTimeout", async () => {
+    stalledPath = "/cctv-stream/streams/1234.m3u8";
+    const failure = await streamFile("1234.m3u8").then(
       () => new Error("unexpected success"),
       (error: unknown) => error,
     );

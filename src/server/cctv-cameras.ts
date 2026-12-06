@@ -5,10 +5,9 @@ import type { Camera } from "#/domain/types";
 import {
   CCTV_TIMEOUT_MS,
   cctvFetch,
-  CctvTimeout,
   CctvUnavailable,
-  isTimeout,
   SESSION_REJECTED,
+  timedOutAs,
   withCctvSession,
 } from "./cctv-session";
 
@@ -68,13 +67,8 @@ async function askCameraRows(headers: Record<string, string>) {
 }
 
 async function fetchCameras(): Promise<Camera[]> {
-  const rows = await withCctvSession((headers) =>
-    askCameraRows(headers).catch((error: unknown) => {
-      if (!isTimeout(error)) throw error;
-      throw new CctvTimeout(
-        `The CCTV server did not send the camera list in ${CCTV_TIMEOUT_MS / 1000} s`,
-      );
-    }),
+  const rows = await withCctvSession(askCameraRows).catch(
+    timedOutAs("send the camera list"),
   );
 
   const cameras: Camera[] = [];

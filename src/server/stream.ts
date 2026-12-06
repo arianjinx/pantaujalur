@@ -1,4 +1,10 @@
-import { cctvFetch, SESSION_REJECTED, withCctvSession } from "./cctv-session";
+import {
+  CCTV_TIMEOUT_MS,
+  cctvFetch,
+  SESSION_REJECTED,
+  timedOutAs,
+  withCctvSession,
+} from "./cctv-session";
 
 export const STREAM_FILE = /^\d{1,40}(?:_[0-9p]{1,20})?\.(?:m3u8|ts)$/;
 
@@ -10,11 +16,12 @@ export async function streamFile(file: string): Promise<Response> {
   const upstream = await withCctvSession(async (headers) => {
     const response = await cctvFetch(`/cctv-stream/streams/${file}`, {
       headers,
+      signal: AbortSignal.timeout(CCTV_TIMEOUT_MS),
     });
     if (response.status !== 403) return response;
     await response.body?.cancel();
     return SESSION_REJECTED;
-  });
+  }).catch(timedOutAs(`send ${file}`));
   if (!upstream.ok) {
     await upstream.body?.cancel();
     const reason =

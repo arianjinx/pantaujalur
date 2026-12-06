@@ -16,8 +16,17 @@ let opening: Promise<Session> | null = null;
 export class CctvUnavailable extends Error {}
 export class CctvTimeout extends CctvUnavailable {}
 
-export const isTimeout = (error: unknown) =>
+const isTimeout = (error: unknown) =>
   error instanceof DOMException && error.name === "TimeoutError";
+
+export const timedOutAs =
+  (what: string) =>
+  (error: unknown): never => {
+    if (!isTimeout(error)) throw error;
+    throw new CctvTimeout(
+      `The CCTV server did not ${what} in ${CCTV_TIMEOUT_MS / 1000} s`,
+    );
+  };
 
 export function cctvUnavailableResponse(error: unknown): Response {
   if (!(error instanceof CctvUnavailable)) throw error;
@@ -46,10 +55,7 @@ async function openSession(): Promise<Session> {
     headers: { "User-Agent": BROWSER_USER_AGENT },
     signal: AbortSignal.timeout(CCTV_TIMEOUT_MS),
   }).catch((error: unknown) => {
-    if (isTimeout(error))
-      throw new CctvTimeout(
-        `The CCTV server did not answer the map page in ${CCTV_TIMEOUT_MS / 1000} s`,
-      );
+    if (isTimeout(error)) timedOutAs("answer the map page")(error);
     throw new CctvUnavailable(
       `Could not reach the CCTV server: ${String(error)}`,
     );
