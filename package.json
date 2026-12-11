@@ -1,6 +1,6 @@
 {
   "name": "pantaujalur",
-  "description": "A web app that shows the fastest driving route across Malang, Indonesia, and the public CCTV cameras along it.",
+  "description": "Web app for Malang, Indonesia, that shows the fastest driving route and the public CCTV cameras along it.",
   "private": true,
   "license": "MIT",
   "type": "module",

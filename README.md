@@ -7,7 +7,7 @@
 
 # pantaujalur
 
-A web app that shows the fastest driving route across Malang, Indonesia, and the public CCTV cameras along it.
+Web app for Malang, Indonesia, that shows the fastest driving route and the public CCTV cameras along it.
 
 The project is in use and has one owner. There is no public instance. Run it from a clone with `bun run dev`, or [deploy your own copy](#deploy) to your own Cloudflare account.
 
@@ -39,6 +39,8 @@ You need:
 - to deploy, a Cloudflare account and a machine with Docker that you reach over ssh and that the city accepts. See [Deploy](#deploy).
 
 ## Usage
+
+On your first visit, **Try an example** offers one trip, **Example Stasiun Malang → Universitas Brawijaya**. Tap it to see a route and its cameras without typing. It goes away after your first trip of your own.
 
 1. Set the start under **From**. The app asks for your location and uses it. You can also type in **Search origin…**, or select **Pick on map** and tap the map.
 2. Set the destination under **To** in the same way.
@@ -204,7 +206,9 @@ To set it up:
 
 ## Troubleshooting
 
-To check that your machine can reach the city, open <http://localhost:1337/api/cameras>. It returns a JSON list of about 251 cameras. If it answers `502` with `HTTP 403`, the city refuses your network, and the camera list in the app stays empty.
+To check that your machine can reach the city, open <http://localhost:1337/api/cameras>. It returns a JSON list of about 251 cameras. If it answers `502` with `HTTP 403`, the city refuses your network.
+
+When the camera list fails, the app shows **Could not load the city camera list.**, the reason, and a **Try again** button. The server gives up on the city after 15 seconds. Each tap on **Try again** asks the city once.
 
 ## Project structure
 
