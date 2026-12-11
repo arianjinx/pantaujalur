@@ -287,7 +287,7 @@ Report bugs and ask questions in [GitHub issues](https://github.com/arianjinx/pa
 - write commit messages as `type(scope): summary`, then why, with the commands and the numbers.
 - ask the owner before a deploy, a deleted Cloudflare resource, or a force push.
 
-Work climbs the ladder in [GOAL.md](GOAL.md), one step at a time as [LOOP.md](LOOP.md) describes, and [FRONTIER.md](FRONTIER.md) holds the current scores.
+Work climbs the ladder in [GOAL.md](GOAL.md) with pstack's Hillclimb, and `scripts/score` prints the current scores.
 
 ## License
 

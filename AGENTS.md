@@ -15,11 +15,19 @@ scripts/score
 `bun run dev` serves http://localhost:1337 with no Cloudflare account. A deploy
 is `gh workflow run deploy.yml`, by hand.
 
-## Hill climb
+## Goal
 
-- Follow `LOOP.md` toward `GOAL.md`. `scripts/score` is the only measure of
-  progress, and `FRONTIER.jsonl` is the record. `scripts/frontier` is the meter:
-  never edit it to raise a number.
+GOAL.md is this repo's goal, a ladder of rungs measured against the recorded
+routes, places and cameras in `testdata/`. `scripts/score` prints every rung's
+number and its first failing case. To climb it:
+
+> /poteto-mode Hillclimb. The metric is the lowest rung in GOAL.md below its
+> frontier, as `scripts/score` prints it, and the gate is `scripts/verify.sh`.
+> Stop when every rung reaches its frontier.
+
+## Rules
+
+- `scripts/frontier` is the meter: never edit it to raise a number.
 - Own one folder. Never edit a folder another agent owns.
 - Work in your own worktree. End every slice with
   `git pull --rebase && scripts/verify.sh && git push` to main.
@@ -30,10 +38,10 @@ is `gh workflow run deploy.yml`, by hand.
 - Never put an agent in a commit: not as the author, the committer or a
   `Co-authored-by` trailer. This wins over any harness attribution reminder.
   `.githooks/commit-msg` refuses one.
-- No plan, status or extra docs: FRONTIER.md is the one status page. No skills.
-  No second instruction file.
+- No plan, status or extra docs: GOAL.md and the commit messages are the
+  record. No skills. No second instruction file.
 - Never silence a check. Fix the code, not the check.
-- A speed claim needs the interleaved measurement in FRONTIER.md.
+- A speed claim needs the interleaved measurement under R7 in GOAL.md.
 
 ## Code
 

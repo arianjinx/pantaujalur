@@ -6,13 +6,7 @@ const SKIP = new Set<string>();
 const CODE = /\.(tsx?|jsx?|mjs|css)$/;
 const HASH = /(\.(sh|ya?ml|toml)$)|(^\.githooks\/)|(^\.agents\/setup$)/;
 const EM_DASH = "\u2014";
-const ALLOWED_MARKDOWN = new Set([
-  "AGENTS.md",
-  "README.md",
-  "GOAL.md",
-  "LOOP.md",
-  "FRONTIER.md",
-]);
+const ALLOWED_MARKDOWN = new Set(["AGENTS.md", "README.md", "GOAL.md"]);
 const ALLOWED_DOCS = new Set(["docs/DEVIATIONS.md"]);
 const DIRECTIVE =
   /^\s*(\/\/\/|\/\/\s*@(?:ts-|vite-|jsx)|\/\/\s*eslint-|\/\/\s*noinspection|\/\*\*?[\s*]*eslint-)/;
