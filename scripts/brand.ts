@@ -99,7 +99,5 @@ for (const [path, data] of outputs) {
   writeFileSync(join(root, path), data);
   console.log(`wrote ${path} (${data.length} bytes)`);
 }
-for (const copy of ["public/favicon.svg", ".github/icon.svg"]) {
-  copyFileSync(join(root, "brand/mark.svg"), join(root, copy));
-  console.log(`wrote ${copy}`);
-}
+copyFileSync(join(root, "brand/mark.svg"), join(root, "public/favicon.svg"));
+console.log("wrote public/favicon.svg");

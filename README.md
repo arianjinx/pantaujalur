@@ -245,19 +245,19 @@ The mark is a route on a dark tile: green for the start, an orange camera on the
 <details>
 <summary>The brand files and colors</summary>
 
-| File                          | Use                                                                                      |
-| ----------------------------- | ---------------------------------------------------------------------------------------- |
-| `brand/mark.svg`              | The app mark on its rounded tile. `public/favicon.svg` and `.github/icon.svg` are copies |
-| `brand/mark-maskable.svg`     | The mark full bleed, for Android maskable icons and the Apple icon                       |
-| `brand/logo.svg`              | The mark and the wordmark, for light backgrounds                                         |
-| `brand/logo-dark.svg`         | The same for dark backgrounds                                                            |
-| `brand/logo.png`              | `logo.svg` at 580 × 128, for places that take no SVG                                     |
-| `brand/logo-dark.png`         | `logo-dark.svg` at 580 × 128                                                             |
-| `brand/social-preview.png`    | The repository's social preview, 1280 × 640                                              |
-| `public/og.png`               | The link preview for the app, 1200 × 630                                                 |
-| `public/favicon.ico`          | 16, 32 and 48 px, for browsers that ask for `/favicon.ico`                               |
-| `public/apple-touch-icon.png` | 180 px, for the iOS home screen                                                          |
-| `public/icon-*.png`           | The install icons that `manifest.webmanifest` lists                                      |
+| File                          | Use                                                                |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `brand/mark.svg`              | The app mark on its rounded tile. `public/favicon.svg` is a copy   |
+| `brand/mark-maskable.svg`     | The mark full bleed, for Android maskable icons and the Apple icon |
+| `brand/logo.svg`              | The mark and the wordmark, for light backgrounds                   |
+| `brand/logo-dark.svg`         | The same for dark backgrounds                                      |
+| `brand/logo.png`              | `logo.svg` at 580 × 128, for places that take no SVG               |
+| `brand/logo-dark.png`         | `logo-dark.svg` at 580 × 128                                       |
+| `brand/social-preview.png`    | The repository's social preview, 1280 × 640                        |
+| `public/og.png`               | The link preview for the app, 1200 × 630                           |
+| `public/favicon.ico`          | 16, 32 and 48 px, for browsers that ask for `/favicon.ico`         |
+| `public/apple-touch-icon.png` | 180 px, for the iOS home screen                                    |
+| `public/icon-*.png`           | The install icons that `manifest.webmanifest` lists                |
 
 | Color       | Hex       | Where                                     |
 | ----------- | --------- | ----------------------------------------- |
