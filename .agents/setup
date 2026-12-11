@@ -77,8 +77,47 @@ google_chrome() {
   google-chrome --version
 }
 
+gitleaks_version=8.30.1
+gitleaks_sum() {
+  case "$1" in
+    linux_x64) echo 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+    linux_arm64) echo e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+    darwin_x64) echo dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
+    darwin_arm64) echo b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
+  esac
+}
+
+gitleaks_cli() {
+  if [ "$(gitleaks version 2>/dev/null)" != "$gitleaks_version" ]; then
+    local os arch target dir sum
+    os=$(uname -s | tr '[:upper:]' '[:lower:]')
+    arch=$(uname -m)
+    case "$arch" in x86_64 | amd64) arch=x64 ;; aarch64) arch=arm64 ;; esac
+    target="${os}_${arch}"
+    sum=$(gitleaks_sum "$target")
+    [ -n "$sum" ] || { echo "setup: no gitleaks build for $target, so scripts/verify.sh fails" >&2 && return 1; }
+    dir=$(mktemp -d)
+    curl -fsSLo "$dir/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks_version/gitleaks_${gitleaks_version}_$target.tar.gz"
+    echo "$sum  $dir/gitleaks.tar.gz" | sha256sum -c --status - || { echo "setup: the gitleaks download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
+    tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
+    if [ -w /usr/local/bin ]; then
+      install -m 755 "$dir/gitleaks" /usr/local/bin/gitleaks
+    elif can_sudo; then
+      sudo install -m 755 "$dir/gitleaks" /usr/local/bin/gitleaks
+    else
+      mkdir -p "$HOME/.local/bin" && install -m 755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks"
+    fi
+    rm -rf "$dir"
+  fi
+  gitleaks version
+}
+
+hooks() { git config core.hooksPath .githooks; }
+
 step "bun $version and dependencies" dependencies
 step "lint CLI $lint_bun" lint_cli
+step "gitleaks $gitleaks_version" gitleaks_cli
+step "git hooks" hooks
 if amd64_orb_with_sudo; then
   step "Google Chrome for Playwright and Lighthouse" google_chrome
 fi

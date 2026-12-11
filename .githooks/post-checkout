@@ -1,0 +1,2 @@
+#!/bin/sh
+[ -n "$(printf %s "$1" | tr -d 0)" ] || exec bun scripts/worktree-setup.ts
