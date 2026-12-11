@@ -62,7 +62,7 @@ console.log(
     : `Found the ${TUNNEL_NAME} tunnel: starting the relay and cloudflared.`,
 );
 
-const relayDir = `${import.meta.dir}/../relay`;
+const relayDir = `${import.meta.dir}/../apps/relay`;
 const image = new Bun.CryptoHasher("sha256");
 for (const file of ["Dockerfile", "server.ts"])
   image.update(await Bun.file(`${relayDir}/${file}`).bytes());

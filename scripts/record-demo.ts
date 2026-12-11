@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { chromium, type Locator, type Page } from "playwright";
 
-import type { Box, Timeline } from "../video/src/timeline";
+import type { Box, Timeline } from "../apps/video/src/timeline";
 
 const BASE_URL = process.env.BASE_URL ?? "http://localhost:1337";
 const ORIGIN_QUERY = process.env.ORIGIN_QUERY ?? "Stasiun Malang Bangunan Baru";
@@ -381,6 +381,6 @@ run(
     "--log",
     "error",
   ],
-  join(ROOT, "video"),
+  join(ROOT, "apps/video"),
 );
 console.log(OUT_FILE);

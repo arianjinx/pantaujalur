@@ -1,0 +1,30 @@
+{
+  "name": "app",
+  "private": true,
+  "type": "module",
+  "trustedDependencies": [],
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "scripts": {
+    "dev": "vite dev --port 1337",
+    "build": "vite build",
+    "test": "bun test src",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {
+    "effect": "catalog:",
+    "hls.js": "1.7.4",
+    "leaflet": "1.9.4"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare-runtime": "2.0.0-beta.88",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/bun": "catalog:",
+    "@types/leaflet": "1.9.23",
+    "@types/node": "catalog:",
+    "tailwindcss": "4.3.5",
+    "typescript": "catalog:",
+    "vite": "8.4.1"
+  }
+}

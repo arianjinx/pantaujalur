@@ -1,0 +1,14 @@
+{
+  "name": "relay",
+  "private": true,
+  "type": "module",
+  "trustedDependencies": [],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

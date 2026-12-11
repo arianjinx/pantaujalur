@@ -1,0 +1,22 @@
+{
+  "name": "video",
+  "private": true,
+  "type": "module",
+  "trustedDependencies": [],
+  "scripts": {
+    "studio": "remotion studio src/index.ts --public-dir ../../recordings",
+    "render": "remotion render src/index.ts Demo ../../recordings/demo.mp4 --public-dir ../../recordings",
+    "test": "bun test --pass-with-no-tests",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.548",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "typescript": "catalog:"
+  }
+}

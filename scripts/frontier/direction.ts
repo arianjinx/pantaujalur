@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { camerasAlongRoute } from "../../src/domain/cameras-along-route";
-import type { Camera, LatLng, Route } from "../../src/domain/types";
+import { camerasAlongRoute } from "../../apps/app/src/domain/cameras-along-route";
+import type { Camera, LatLng, Route } from "../../apps/app/src/domain/types";
 import { reference } from "./geometry";
 
 const COMPASS: [RegExp, number][] = [

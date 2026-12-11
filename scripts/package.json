@@ -1,0 +1,16 @@
+{
+  "name": "scripts",
+  "private": true,
+  "type": "module",
+  "trustedDependencies": [],
+  "scripts": {
+    "test": "bun test --pass-with-no-tests",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "playwright": "1.65.2",
+    "typescript": "catalog:"
+  }
+}

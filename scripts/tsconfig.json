@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.base.json",
+  "include": ["**/*.ts", "../alchemy.run.ts"],
+  "exclude": ["node_modules"],
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM"],
+    "types": ["node", "bun"],
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "paths": {
+      "#/*": ["../apps/app/src/*"]
+    },
+    "noUncheckedIndexedAccess": false
+  }
+}

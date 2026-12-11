@@ -142,7 +142,7 @@ describe("relay", () => {
 
   test("accepts the same stream names as the app's stream proxy", async () => {
     const route = await Bun.file(
-      new URL("../src/server/stream.ts", import.meta.url),
+      new URL("../app/src/server/stream.ts", import.meta.url),
     ).text();
     expect(route).toContain(`const STREAM_FILE = ${STREAM_FILE};`);
   });

@@ -21,7 +21,7 @@ type Recording = {
 
 const recording = JSON.parse(
   readFileSync(
-    join(import.meta.dir, "..", "..", "testdata", "gmaps.json"),
+    join(import.meta.dir, "..", "..", "..", "..", "testdata", "gmaps.json"),
     "utf8",
   ),
 ) as Recording;

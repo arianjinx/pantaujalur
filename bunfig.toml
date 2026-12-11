@@ -2,7 +2,7 @@
 sortImports = true
 
 [fmt.sortTailwindcss]
-stylesheet = "./src/styles.css"
+stylesheet = "./apps/app/src/styles.css"
 
 [lint.rules]
 "@typescript-eslint/no-non-null-assertion" = "error"

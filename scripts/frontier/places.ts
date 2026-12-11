@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { searchPlaces } from "../../src/server/geo";
+import { searchPlaces } from "../../apps/app/src/server/geo";
 
 type Query = {
   q: string;

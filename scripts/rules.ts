@@ -12,14 +12,14 @@ const DIRECTIVE =
   /^\s*(\/\/\/|\/\/\s*@(?:ts-|vite-|jsx)|\/\/\s*eslint-|\/\/\s*noinspection|\/\*\*?[\s*]*eslint-)/;
 const TEST_FILE = /\.(test|spec)\.(tsx?|jsx?|mjs)$/;
 const ALLOWED_TESTS = new Set([
-  "relay/server.test.ts",
-  "src/components/captureFrame.test.ts",
-  "src/components/snapshotQueue.test.ts",
-  "src/flow/route-flow.test.ts",
-  "src/gmaps/gmaps-link.test.ts",
-  "src/places/places-store.test.ts",
-  "src/server/cctv-session.test.ts",
-  "src/server/frame.test.ts",
+  "apps/relay/server.test.ts",
+  "apps/app/src/components/captureFrame.test.ts",
+  "apps/app/src/components/snapshotQueue.test.ts",
+  "apps/app/src/flow/route-flow.test.ts",
+  "apps/app/src/gmaps/gmaps-link.test.ts",
+  "apps/app/src/places/places-store.test.ts",
+  "apps/app/src/server/cctv-session.test.ts",
+  "apps/app/src/server/frame.test.ts",
 ]);
 
 const files = Bun.spawnSync(["git", "ls-files", "-co", "--exclude-standard"], {
@@ -102,6 +102,7 @@ for (const file of files) {
 
 const EXACT_VERSION =
   /^(?:\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?|https:\/\/pkg\.pr\.new\/[\w./@-]+@[0-9a-f]{40})$/;
+const WORKSPACE_SPEC = /^(catalog:|workspace:\*)$/;
 const DEP_KEYS = [
   "dependencies",
   "devDependencies",
@@ -119,19 +120,26 @@ for (const file of files.filter(
     broken.push(
       `${file}: trustedDependencies must name only packages whose install script is required`,
     );
-  const slash = file.lastIndexOf("/");
-  const lock = slash === -1 ? "bun.lock" : `${file.slice(0, slash)}/bun.lock`;
-  if (!existsSync(join(root, lock)))
-    broken.push(`${lock}: the lockfile stays committed`);
-  for (const key of DEP_KEYS) {
-    const deps = pkg[key];
+  if (
+    file !== "package.json" &&
+    files.includes(file.replace(/package\.json$/, "bun.lock"))
+  )
+    broken.push(`${file}: the workspace has one bun.lock, at the root`);
+  const catalog = (pkg.workspaces as { catalog?: Record<string, string> })
+    ?.catalog;
+  for (const deps of [...DEP_KEYS.map((key) => pkg[key]), catalog]) {
     if (!deps) continue;
     for (const [name, version] of Object.entries(deps)) {
-      if (typeof version !== "string" || !EXACT_VERSION.test(version))
+      if (
+        typeof version !== "string" ||
+        !(EXACT_VERSION.test(version) || WORKSPACE_SPEC.test(version))
+      )
         broken.push(`${file}: ${name}@${version} is not an exact version`);
     }
   }
 }
+if (!existsSync(join(root, "bun.lock")))
+  broken.push("bun.lock: the lockfile stays committed");
 
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 const cursorInstall = JSON.parse(read(".cursor/environment.json")).install;

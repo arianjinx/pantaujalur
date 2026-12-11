@@ -75,12 +75,12 @@ const ico = (pngs: { size: number; data: Buffer }[]) => {
 };
 
 const outputs: [string, Buffer][] = [
-  ["public/icon-192.png", await image(MARK, 192)],
-  ["public/icon-512.png", await image(MARK, 512)],
-  ["public/icon-maskable-512.png", await image(MASKABLE, 512)],
-  ["public/apple-touch-icon.png", await image(MASKABLE, 180)],
+  ["apps/app/public/icon-192.png", await image(MARK, 192)],
+  ["apps/app/public/icon-512.png", await image(MARK, 512)],
+  ["apps/app/public/icon-maskable-512.png", await image(MASKABLE, 512)],
+  ["apps/app/public/apple-touch-icon.png", await image(MASKABLE, 180)],
   [
-    "public/favicon.ico",
+    "apps/app/public/favicon.ico",
     ico([
       { size: 16, data: await image(MARK, 16) },
       { size: 32, data: await image(MARK, 32) },
@@ -89,7 +89,7 @@ const outputs: [string, Buffer][] = [
   ],
   ["brand/logo.png", await image(LOGO, 580, 128)],
   ["brand/logo-dark.png", await image(LOGO_DARK, 580, 128)],
-  ["public/og.png", await render(1200, 630, card(1200, 630))],
+  ["apps/app/public/og.png", await render(1200, 630, card(1200, 630))],
   ["brand/social-preview.png", await render(1280, 640, card(1280, 640))],
 ];
 
@@ -99,5 +99,8 @@ for (const [path, data] of outputs) {
   writeFileSync(join(root, path), data);
   console.log(`wrote ${path} (${data.length} bytes)`);
 }
-copyFileSync(join(root, "brand/mark.svg"), join(root, "public/favicon.svg"));
+copyFileSync(
+  join(root, "brand/mark.svg"),
+  join(root, "apps/app/public/favicon.svg"),
+);
 console.log("wrote public/favicon.svg");

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import routes from "../../testdata/routes.json";
+import routes from "../../../../testdata/routes.json";
 import { camerasAlongRoute } from "../domain/cameras-along-route";
 import type { Place } from "../domain/types";
 import {
@@ -236,7 +236,7 @@ describe("example trip", () => {
 
   test("its recorded route passes recorded cameras", async () => {
     const { cameras } = await Bun.file(
-      new URL("../../testdata/cameras.json", import.meta.url),
+      new URL("../../../../testdata/cameras.json", import.meta.url),
     ).json();
     const onRoute = camerasAlongRoute(
       {

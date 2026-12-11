@@ -18,9 +18,9 @@ if [ -z "$version" ]; then
   exit 1
 fi
 
-lint_bun=$(sed -n 's/^[[:space:]]*"lint:code":[[:space:]]*"bun x \(bun@[^ "]*\).*/\1/p' package.json | head -n 1)
+lint_bun=$(sed -n 's/^[[:space:]]*"lint:code":[[:space:]]*"bun[[:space:]]x[[:space:]]\(bun@[^ "]*\).*/\1/p' package.json | head -n 1)
 if [ -z "$lint_bun" ]; then
-  echo 'setup: package.json has no "lint:code": "bun x bun@<version> ..."' >&2
+  echo 'setup: package.json has no "lint:code" script that runs a pinned bun@<version>' >&2
   exit 1
 fi
 

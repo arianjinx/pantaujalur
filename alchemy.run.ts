@@ -31,6 +31,7 @@ export const Website = Cloudflare.Website.EffectUI(
   Stage.pipe(
     Effect.map((stage) => ({
       name: "pantaujalur",
+      rootDir: "apps/app",
       main: "src/worker/index.ts",
       assets: {
         notFoundHandling: "single-page-application" as const,

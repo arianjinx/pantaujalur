@@ -121,7 +121,7 @@ describe("withTimeout", () => {
     ));
 });
 
-const TESTDATA = join(import.meta.dir, "../../testdata");
+const TESTDATA = join(import.meta.dir, "../../../../testdata");
 
 const recordedHeads = [
   {

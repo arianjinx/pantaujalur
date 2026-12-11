@@ -6,47 +6,47 @@
   "type": "module",
   "trustedDependencies": [],
   "packageManager": "bun@1.4.4",
-  "imports": {
-    "#/*": "./src/*"
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "scripts"
+    ],
+    "catalog": {
+      "@types/bun": "1.4.5",
+      "@types/node": "26.6.11",
+      "effect": "4.2.0",
+      "typescript": "7.0.2"
+    }
   },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
-    "dev": "vite dev --port 1337",
-    "format": "bun run lint:fix && bun fmt",
-    "supply": "bun scripts/frontier/supply.ts",
+    "dev": "bun --filter '*' dev",
+    "build": "bun --filter '*' build",
+    "test": "bun --filter '*' test",
+    "typecheck": "bun --filter '*' typecheck",
     "lint": "bun scripts/gate.ts code fmt",
     "lint:code": "bun x bun@1.4.4-canary.20261114.1 lint --no-script --max-warnings 0",
     "lint:fix": "bun x bun@1.4.4-canary.20261114.1 lint --no-script --fix",
-    "build": "vite build",
-    "test": "bun test src scripts relay",
-    "typecheck": "tsc -b",
+    "format": "bun run lint:fix && bun fmt",
     "gate": "bun scripts/gate.ts",
+    "supply": "bun scripts/supply.ts",
+    "deploy": "alchemy deploy --stage prod",
     "e2e": "bun scripts/e2e.ts",
     "e2e:wall": "bun scripts/e2e-wall.ts",
     "e2e:places": "bun scripts/e2e-places.ts",
-    "deploy": "alchemy deploy --stage prod",
     "demo:record": "bun scripts/record-demo.ts",
     "relay:deploy": "bun scripts/deploy-relay.ts",
     "brand": "bun scripts/brand.ts"
-  },
-  "dependencies": {
-    "effect": "4.2.0",
-    "hls.js": "1.7.4",
-    "leaflet": "1.9.4"
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.88",
     "@alchemy.run/frontend-frameworks": "2.0.0-beta.88",
     "@effect/platform-bun": "4.2.0",
     "@effect/platform-node": "4.2.0",
-    "@tailwindcss/vite": "4.3.5",
-    "@types/bun": "1.4.5",
-    "@types/leaflet": "1.9.23",
-    "@types/node": "26.6.11",
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
     "alchemy": "2.0.0-beta.88",
-    "playwright": "1.65.2",
-    "tailwindcss": "4.3.5",
-    "typescript": "7.0.2",
-    "vite": "8.4.1"
+    "effect": "catalog:",
+    "typescript": "catalog:"
   }
 }

@@ -6,8 +6,8 @@ import {
   MAX_CONCURRENT_CAPTURES,
   RECHECK_AFTER_MS,
   STALE_AFTER_MS,
-} from "../../src/components/snapshotQueue";
-import type { Camera } from "../../src/domain/types";
+} from "../../apps/app/src/components/snapshotQueue";
+import type { Camera } from "../../apps/app/src/domain/types";
 
 const MINUTE = 60_000;
 const urls = {
@@ -103,16 +103,19 @@ export function budget(root: string, all: boolean) {
     );
   }
 
-  const wall = readFileSync(join(root, "src/app/CameraWall.ts"), "utf8");
+  const wall = readFileSync(
+    join(root, "apps/app/src/app/CameraWall.ts"),
+    "utf8",
+  );
   if (/<video[\s>]|\bh\.video\b|createElement\(\s*["'`]video/.test(wall)) {
     fails.push("CameraWall.ts mounts a <video>");
   }
 
   const proxy = regexLiteral(
-    readFileSync(join(root, "src/server/stream.ts"), "utf8"),
+    readFileSync(join(root, "apps/app/src/server/stream.ts"), "utf8"),
   );
   const relay = regexLiteral(
-    readFileSync(join(root, "relay/server.ts"), "utf8"),
+    readFileSync(join(root, "apps/relay/server.ts"), "utf8"),
   );
   if (proxy === "" || proxy !== relay) {
     fails.push("STREAM_FILE in the stream proxy and relay/server.ts differ");

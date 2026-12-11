@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import cloudflare from "@alchemy.run/cloudflare-runtime/vite";
 import tailwindcss from "@tailwindcss/vite";
@@ -9,7 +10,7 @@ const API_FIRST = ["/api/*"];
 const SPA_ASSETS = {
   notFoundHandling: "single-page-application" as const,
   runWorkerFirst: API_FIRST,
-  headers: readFileSync("public/_headers", "utf8"),
+  headers: readFileSync(join(import.meta.dirname, "public/_headers"), "utf8"),
 };
 
 const SHARE_IMAGE = {
@@ -40,6 +41,7 @@ const shareImage = (): Plugin => ({
 });
 
 export default defineConfig({
+  root: import.meta.dirname,
   resolve: { tsconfigPaths: true },
   plugins: [
     tailwindcss(),

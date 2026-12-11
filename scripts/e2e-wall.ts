@@ -9,7 +9,7 @@ import {
   type Route,
 } from "playwright";
 
-import { HELD_FRAME_MS } from "../src/api/contract";
+import { HELD_FRAME_MS } from "../apps/app/src/api/contract";
 
 const BASE_URL = process.env.BASE_URL ?? "http://localhost:1337";
 const CHANNEL = process.env.BROWSER_CHANNEL ?? "chrome";

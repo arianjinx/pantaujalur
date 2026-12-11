@@ -22,7 +22,7 @@ import {
   streamFrame,
 } from "./frame";
 
-const TESTDATA = join(import.meta.dir, "../../testdata");
+const TESTDATA = join(import.meta.dir, "../../../../testdata");
 const TS_PACKET = 188;
 const LAST_MODIFIED = "Mon, 30 Nov 2026 03:00:00 GMT";
 

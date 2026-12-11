@@ -20,17 +20,11 @@ export type Check = {
 };
 
 const BUILD_INPUTS = [
-  "src",
-  "relay",
+  "apps",
   "scripts",
   "testdata",
-  "public",
-  "index.html",
-  "vite.config.ts",
   "alchemy.run.ts",
-  "tsconfig.json",
-  "tsconfig.app.json",
-  "tsconfig.node.json",
+  "tsconfig.base.json",
   "package.json",
   "bun.lock",
   "bunfig.toml",
