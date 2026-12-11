@@ -39,7 +39,8 @@ number and its first failing case. To climb it:
   `Co-authored-by` trailer. This wins over any harness attribution reminder.
   `.githooks/commit-msg` refuses one.
 - No plan, status or extra docs: GOAL.md and the commit messages are the
-  record. No skills. No second instruction file.
+  record. No skills. No second instruction file: `CLAUDE.md` is a regular
+  file that holds only the line `@AGENTS.md`.
 - Never silence a check. Fix the code, not the check.
 - A speed claim needs the interleaved measurement under R7 in GOAL.md.
 

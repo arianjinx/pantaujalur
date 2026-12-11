@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
@@ -54,14 +54,24 @@ for (const file of files) {
     );
   if (file.startsWith("docs/") && !ALLOWED_DOCS.has(file))
     broken.push(`${file}: no docs; the commit message is the record`);
+  const claudeImport = /(^|\/)CLAUDE\.md$/.test(file);
+  if (
+    claudeImport &&
+    (lstatSync(join(root, file)).isSymbolicLink() ||
+      readFileSync(join(root, file), "utf8") !== "@AGENTS.md\n" ||
+      !existsSync(join(root, file.replace(/CLAUDE\.md$/, "AGENTS.md"))))
+  )
+    broken.push(
+      `${file}: CLAUDE.md is a regular file beside an AGENTS.md that holds only the line @AGENTS.md`,
+    );
   if (
     file.endsWith(".md") &&
+    !claudeImport &&
     !ALLOWED_MARKDOWN.has(file) &&
     !ALLOWED_DOCS.has(file)
   )
     broken.push(`${file}: no docs; the commit message is the record`);
-  if (/(^|\/)CLAUDE\.md$/.test(file) || /(^|\/)SKILL\.md$/.test(file))
-    broken.push(`${file}: no second instruction file and no skills`);
+  if (/(^|\/)SKILL\.md$/.test(file)) broken.push(`${file}: no skills`);
   if (
     file.startsWith(".agents/skills/") ||
     file.startsWith(".cursor/skills/") ||

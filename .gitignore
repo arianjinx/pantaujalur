@@ -13,3 +13,9 @@ dist/
 .playwright-cli/
 screenshot*.png
 recordings/
+.amp/in/
+.amp/portals/
+/decisions.tsv
+/decision.tsv
+/todo.md
+/.audit/
