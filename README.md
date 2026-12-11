@@ -285,7 +285,7 @@ Report bugs and ask questions in [GitHub issues](https://github.com/arianjinx/pa
 - work on one folder, in your own worktree, and push to `main`.
 - end each change with `git pull --rebase && scripts/verify.sh && git push`. `scripts/verify.sh` is the gate, and the pre-push hook runs it too.
 - write commit messages as `type(scope): summary`, then why, with the commands and the numbers.
-- ask the owner before a deploy, a deleted Cloudflare resource, or a force push.
+- ask the owner before a deleted Cloudflare resource or a force push. AGENTS.md says who deploys and how.
 
 Work climbs the ladder in [GOAL.md](GOAL.md) with pstack's Hillclimb, and `scripts/score` prints the current scores.
 
