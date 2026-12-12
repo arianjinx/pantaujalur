@@ -10,6 +10,7 @@ const ALLOWED_MARKDOWN = new Set(["AGENTS.md", "README.md", "GOAL.md"]);
 const ALLOWED_DOCS = new Set(["docs/DEVIATIONS.md"]);
 const DIRECTIVE =
   /^\s*(\/\/\/|\/\/\s*@(?:ts-|vite-|jsx)|\/\/\s*eslint-|\/\/\s*noinspection|\/\*\*?[\s*]*eslint-)/;
+const LOCAL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']\.{1,2}\//;
 const TEST_FILE = /\.(test|spec)\.(tsx?|jsx?|mjs)$/;
 const ALLOWED_TESTS = new Set([
   "apps/relay/server.test.ts",
@@ -97,6 +98,10 @@ for (const file of files) {
       !/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/.test(use[1])
     )
       broken.push(`${file}:${index + 1}: pin the action to a full commit SHA`);
+    if (file === "alchemy.run.ts" && LOCAL_IMPORT.test(line))
+      broken.push(
+        `${file}:${index + 1}: imports a local file, which the cached alchemy check in scripts/gate.ts does not see; add the file to that check's inputs, then allow it here`,
+      );
   });
 }
 
