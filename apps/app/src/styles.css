@@ -38,3 +38,9 @@ body {
   height: 44px;
   line-height: 44px;
 }
+
+.leaflet-control-attribution a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+}
