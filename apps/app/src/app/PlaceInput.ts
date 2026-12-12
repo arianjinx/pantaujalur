@@ -448,7 +448,7 @@ export const PlaceInput = PlaceInputDef.make({
             })
             .value(model.text)
             .class(
-              "w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500",
+              "min-h-11 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500",
             )
             .on("input", ({ value }) => Msg.UpdatedSearch({ value }))
             .on("focus", Msg.FocusedSearch())

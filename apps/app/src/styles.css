@@ -23,7 +23,7 @@ body {
 
 @layer components {
   .btn {
-    @apply rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50;
+    @apply min-h-11 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50;
   }
   .wall-btn {
     @apply h-8 rounded-md border border-white/15 bg-white/5 text-xs font-medium text-slate-100 hover:bg-white/15 disabled:opacity-30 disabled:hover:bg-white/5;
@@ -31,4 +31,10 @@ body {
   .btn-active {
     @apply border-blue-500 bg-blue-50 text-blue-700;
   }
+}
+
+.leaflet-touch .leaflet-control-zoom.leaflet-bar a {
+  width: 44px;
+  height: 44px;
+  line-height: 44px;
 }
