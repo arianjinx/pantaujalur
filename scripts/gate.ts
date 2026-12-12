@@ -16,7 +16,6 @@ export type Check = {
   name: string;
   cmd: string[];
   inputs: typeof WHOLE_TREE | string[];
-  timingSensitive?: boolean;
 };
 
 const BUILD_INPUTS = [
@@ -45,12 +44,7 @@ export const checks: Check[] = [
     cmd: ["bun", "run", "typecheck"],
     inputs: BUILD_INPUTS,
   },
-  {
-    name: "build",
-    cmd: ["bun", "run", "build"],
-    inputs: BUILD_INPUTS,
-    timingSensitive: true,
-  },
+  { name: "build", cmd: ["bun", "run", "build"], inputs: BUILD_INPUTS },
 ];
 
 export const withoutHookGitEnv = (from: NodeJS.ProcessEnv) =>
@@ -156,19 +150,6 @@ async function run(cmd: string[]): Promise<Result> {
   }
 }
 
-async function stream(cmd: string[]): Promise<Result> {
-  const start = performance.now();
-  const code = await Bun.spawn(cmd, {
-    env,
-    stdio: ["inherit", "inherit", "inherit"],
-  }).exited;
-  return {
-    ok: code === 0,
-    seconds: (performance.now() - start) / 1000,
-    output: "",
-  };
-}
-
 function installLockedDeps() {
   const install = Bun.spawnSync(
     ["bun", "install", "--frozen-lockfile", "--offline"],
@@ -219,14 +200,9 @@ if (import.meta.main) {
     return r === "cached" || r.ok;
   };
 
-  const parallel = jobs.filter((j) => !j.check.timingSensitive);
-  const pending = parallel.map((j) => unlessCached(j, () => run(j.check.cmd)));
+  const pending = jobs.map((j) => unlessCached(j, () => run(j.check.cmd)));
   let ok = true;
-  for (const [i, job] of parallel.entries())
+  for (const [i, job] of jobs.entries())
     ok = finish(job, await pending[i]) && ok;
-
-  for (const job of jobs.filter((j) => j.check.timingSensitive))
-    if (ok)
-      ok = finish(job, await unlessCached(job, () => stream(job.check.cmd)));
   process.exit(ok ? 0 : 1);
 }
