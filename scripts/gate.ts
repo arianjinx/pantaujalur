@@ -41,8 +41,20 @@ export const checks: Check[] = [
   { name: "test", cmd: ["bun", "run", "test"], inputs: BUILD_INPUTS },
   {
     name: "typecheck",
-    cmd: ["bun", "run", "typecheck"],
+    cmd: ["bun", "--filter", "*", "typecheck"],
     inputs: BUILD_INPUTS,
+  },
+  {
+    name: "alchemy",
+    cmd: ["bun", "run", "typecheck:alchemy"],
+    inputs: [
+      "alchemy.run.ts",
+      "scripts/tsconfig.deploy.json",
+      "scripts/tsconfig.json",
+      "tsconfig.base.json",
+      "package.json",
+      "bun.lock",
+    ],
   },
   { name: "build", cmd: ["bun", "run", "build"], inputs: BUILD_INPUTS },
 ];
