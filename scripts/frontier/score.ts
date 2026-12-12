@@ -100,15 +100,54 @@ const dirty = git(["status", "--porcelain"]) !== "";
 const [load1] = loadavg();
 const cores = availableParallelism();
 
-const measured = {
+const GATE_BUDGET_S = 45;
+const RUNGS_BUDGET_S = 10;
+const secondsSince = (since: number) =>
+  Math.round((performance.now() - since) / 100) / 10;
+
+const rungsSince = performance.now();
+const everyRun = {
   R1: geometry(root, all),
   R2: await places(root, all),
   R3: budget(root, all),
   R8: direction(root, all),
+};
+const rungsSeconds = secondsSince(rungsSince);
+
+const measured = {
+  ...everyRun,
   screen: await browser(root, all),
   R5: await flows(),
   R7: speed(),
 };
+
+const gateSince = performance.now();
+const R0 = gate();
+const gateSeconds = secondsSince(gateSince);
+
+function loopBudget() {
+  if (R0.score === "skipped")
+    return {
+      score: "unmeasured",
+      first_fail: "",
+      rungs_s: rungsSeconds,
+      why: "--no-gate skips scripts/verify.sh, so its time is unknown.",
+    };
+  const over = [
+    gateSeconds > GATE_BUDGET_S
+      ? `scripts/verify.sh took ${gateSeconds} s, over ${GATE_BUDGET_S} s`
+      : "",
+    rungsSeconds > RUNGS_BUDGET_S
+      ? `R1, R2, R3 and R8 took ${rungsSeconds} s, over ${RUNGS_BUDGET_S} s`
+      : "",
+  ].filter(Boolean);
+  return {
+    score: over.length === 0 ? "yes" : "no",
+    gate_s: gateSeconds,
+    rungs_s: rungsSeconds,
+    first_fail: over[0] ?? "",
+  };
+}
 
 console.log(
   JSON.stringify({
@@ -116,7 +155,7 @@ console.log(
     machine: `${platform()} ${release()}`,
     load1,
     cores,
-    R0: gate(),
+    R0,
     R1: measured.R1,
     R2: measured.R2,
     R3: measured.R3,
@@ -130,5 +169,6 @@ console.log(
       first_fail: "",
       why: "The operator signs off on the route, the wall and the player, at phone and desktop size.",
     },
+    R18: loopBudget(),
   }),
 );
