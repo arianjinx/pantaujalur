@@ -304,7 +304,7 @@ function locating(locate: number | null) {
 }
 
 function storing(places: PlacesState) {
-  return StorePlaces.make({ places });
+  return fixture ? [] : [StorePlaces.make({ places })];
 }
 
 const blurPlaceName = (id: string) =>
@@ -598,9 +598,10 @@ const fromMap = (report: MapReport): AppMessage =>
     ClickedCamera: ({ camera }) => Msg.ClickedMapCamera({ camera }),
   });
 
+const fixture = fixtureFrom(window.location.search);
+
 export const AppNoDeps = AppDef.make({
   init: ($) => {
-    const fixture = fixtureFrom(window.location.search);
     const { flow, locate } = fixture?.step ?? startFlow();
     const shared = fixture
       ? null
@@ -643,7 +644,7 @@ export const AppNoDeps = AppDef.make({
     const changePlaces = (
       places: PlacesState,
       fields: Partial<Pick<AppModel, "managing" | "drafts">> = {},
-    ) => $.evolve({ places, ...fields }).run(storing(places));
+    ) => $.evolve({ places, ...fields }).run(...storing(places));
 
     return AppMessage.match(message, {
       SucceededLocateUser: ({ attempt, position }) =>
@@ -1008,8 +1009,7 @@ function routeErrorMessage(result: AsyncResult.Failure<unknown, unknown>) {
 }
 
 export const QueryLayer = Layer.mergeAll(
-  GetCameras.layer,
-  GetRoute.layer,
+  fixture?.queries ?? Layer.mergeAll(GetCameras.layer, GetRoute.layer),
   SearchPlaces.layer,
   GetPointLabel.layer,
   ResolveMapsLink.layer,
