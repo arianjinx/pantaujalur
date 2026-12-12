@@ -10,7 +10,7 @@
     "dev": "vite dev --port 1337",
     "build": "vite build",
     "test": "bun test src",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json"
   },
   "dependencies": {
     "effect": "catalog:",
