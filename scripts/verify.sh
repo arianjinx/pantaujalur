@@ -3,8 +3,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 trap 'echo "verify: RED. The failing check is printed above. Fix the code, never the check." >&2' ERR
 
-bun scripts/gate.ts "$@"
-
 privacy=(-e "$HOME/")
 if [ "$(uname)" = Darwin ]; then privacy+=(-e "$(scutil --get LocalHostName)"); fi
 if git grep -nIF "${privacy[@]}" -- . >&2; then
@@ -24,7 +22,11 @@ if ! command -v gitleaks >/dev/null; then
   echo "verify: install gitleaks (https://github.com/gitleaks/gitleaks) to scan for secrets; .agents/setup installs it" >&2
   exit 1
 fi
-gitleaks git --no-banner --redact .
-git diff HEAD | gitleaks stdin --no-banner --redact
+leak_commits="--log-opts='${unpushed[*]}'"
+if [ "${CI:-}" = true ]; then leak_commits=""; fi
+
+bun scripts/together.ts "bun scripts/gate.ts $*" \
+  "gitleaks git --no-banner --redact $leak_commits ." \
+  "git diff HEAD | gitleaks stdin --no-banner --redact"
 
 echo "verify: green"
