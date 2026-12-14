@@ -24,7 +24,7 @@ if ! command -v gitleaks >/dev/null; then
 fi
 leak_commits="gitleaks git --no-banner --redact --log-opts='${unpushed[*]}' ."
 leak_diff="git diff HEAD | gitleaks stdin --no-banner --redact"
-checks=("bun scripts/gate.ts $*")
+checks=("bun scripts/gate.ts $*" "bun scripts/supply.ts --advisories")
 stamps=()
 if [ "${CI:-}" = true ]; then
   checks+=("gitleaks git --no-banner --redact ." "$leak_diff")

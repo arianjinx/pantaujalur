@@ -231,22 +231,88 @@ function fresh(): Check {
   };
 }
 
+const OSV_LOCKFILES = new Set([
+  "bun.lock",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "deno.lock",
+  "Cargo.lock",
+  "Package.resolved",
+  "Podfile.lock",
+  "pubspec.lock",
+  "go.mod",
+  "Gemfile.lock",
+  "uv.lock",
+  "poetry.lock",
+  "Pipfile.lock",
+  "composer.lock",
+  "gradle.lockfile",
+]);
+
+type OsvReport = {
+  results?: {
+    source?: { path: string };
+    packages?: {
+      package: { name: string; version: string };
+      vulnerabilities?: { id: string; summary?: string }[];
+    }[];
+  }[];
+};
+
+function lockfiles() {
+  const tracked = Bun.spawnSync({ cmd: ["git", "ls-files", "-z"] });
+  return tracked.stdout
+    .toString()
+    .split("\0")
+    .filter((file) => OSV_LOCKFILES.has(file.split("/").at(-1) ?? ""));
+}
+
 function advisories(): Check {
-  const out = bunOutput(["audit", "--json"]);
-  const name = "no installed package has a known advisory";
+  const name = "no locked package has a known advisory in OSV";
+  const locks = lockfiles();
+  if (!locks.length) return { name, failures: [] };
+  const setupHint = "Install it with bash .agents/setup; it needs api.osv.dev";
+  let run;
   try {
-    const found = JSON.parse(out || "{}") as Record<
-      string,
-      { severity: string; title: string }[]
-    >;
-    const failures = Object.entries(found).flatMap(([pkgName, list]) =>
-      list.map((a) => `${pkgName}: ${a.severity}, ${a.title}`),
+    run = Bun.spawnSync({
+      cmd: [
+        "osv-scanner",
+        "scan",
+        "source",
+        "--format",
+        "json",
+        ...locks.flatMap((file) => ["-L", file]),
+      ],
+      stderr: "pipe",
+    });
+  } catch {
+    return { name, failures: [`osv-scanner is not on PATH. ${setupHint}`] };
+  }
+  if (run.exitCode !== 0 && run.exitCode !== 1) {
+    const why = run.stderr.toString().trim().split("\n").at(-1) ?? "";
+    return {
+      name,
+      failures: [`osv-scanner exited ${run.exitCode}: ${why}. ${setupHint}`],
+    };
+  }
+  try {
+    const report = JSON.parse(run.stdout.toString()) as OsvReport;
+    const failures = (report.results ?? []).flatMap(({ source, packages }) =>
+      (packages ?? []).flatMap(({ package: p, vulnerabilities = [] }) =>
+        vulnerabilities.map(
+          (v) =>
+            `${source?.path.replace(`${process.cwd()}/`, "") ?? ""}: ${p.name}@${p.version}, ${v.id}, ${v.summary ?? ""}`,
+        ),
+      ),
     );
     return { name, failures };
   } catch {
     return {
       name,
-      failures: [`bun audit printed no JSON: ${out.slice(0, 80)}`],
+      failures: [
+        `osv-scanner printed no JSON: ${run.stdout.toString().slice(0, 80)}`,
+      ],
     };
   }
 }
@@ -262,6 +328,10 @@ export function runSupply(online = false) {
     pinnedRunners(),
     bunVersion(),
   ];
+  return report(checks);
+}
+
+function report(checks: Check[]) {
   const failed = checks.filter((c) => c.failures.length);
   return {
     pass: checks.length - failed.length,
@@ -272,7 +342,9 @@ export function runSupply(online = false) {
 }
 
 if (import.meta.main) {
-  const result = runSupply(process.argv.includes("--online"));
+  const result = process.argv.includes("--advisories")
+    ? report([advisories()])
+    : runSupply(process.argv.includes("--online"));
   if (process.argv.includes("--json")) {
     const { checks, ...score } = result;
     console.log(JSON.stringify(score));

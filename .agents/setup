@@ -112,11 +112,46 @@ gitleaks_cli() {
   gitleaks version
 }
 
+osv_scanner_version=2.7.1
+osv_scanner_sum() {
+  case "$1" in
+    linux_amd64) echo fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8 ;;
+    linux_arm64) echo 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81 ;;
+    darwin_amd64) echo b8420d5485ba792626315f1bf9a5a2046e971d38eea75bf9090c38852dbc3b1b ;;
+    darwin_arm64) echo b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3 ;;
+  esac
+}
+
+osv_scanner_cli() {
+  if ! osv-scanner --version 2>/dev/null | grep -x "osv-scanner version: $osv_scanner_version" >/dev/null; then
+    local os arch target dir sum
+    os=$(uname -s | tr '[:upper:]' '[:lower:]')
+    arch=$(uname -m)
+    case "$arch" in x86_64 | amd64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+    target="${os}_${arch}"
+    sum=$(osv_scanner_sum "$target")
+    [ -n "$sum" ] || { echo "setup: no osv-scanner build for $target, so scripts/verify.sh fails" >&2 && return 1; }
+    dir=$(mktemp -d)
+    curl -fsSLo "$dir/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v$osv_scanner_version/osv-scanner_$target"
+    echo "$sum  $dir/osv-scanner" | sha256sum -c --status - || { echo "setup: the osv-scanner download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
+    if [ -w /usr/local/bin ]; then
+      install -m 755 "$dir/osv-scanner" /usr/local/bin/osv-scanner
+    elif can_sudo; then
+      sudo install -m 755 "$dir/osv-scanner" /usr/local/bin/osv-scanner
+    else
+      mkdir -p "$HOME/.local/bin" && install -m 755 "$dir/osv-scanner" "$HOME/.local/bin/osv-scanner"
+    fi
+    rm -rf "$dir"
+  fi
+  osv-scanner --version | grep -x "osv-scanner version: $osv_scanner_version"
+}
+
 hooks() { git config core.hooksPath .githooks; }
 
 step "bun $version and dependencies" dependencies
 step "lint CLI $lint_bun" lint_cli
 step "gitleaks $gitleaks_version" gitleaks_cli
+step "osv-scanner $osv_scanner_version" osv_scanner_cli
 step "git hooks" hooks
 if amd64_orb_with_sudo; then
   step "Google Chrome for Playwright and Lighthouse" google_chrome
