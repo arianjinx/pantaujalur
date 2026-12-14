@@ -21,12 +21,10 @@ permissions:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     env:
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CCTV_RELAY_SECRET: ${{ secrets.CCTV_RELAY_SECRET }}
       APP_DOMAIN: ${{ secrets.APP_DOMAIN }}
       RELAY_HOSTNAME: ${{ secrets.RELAY_HOSTNAME }}
       RELAY_ZONE: ${{ secrets.RELAY_ZONE }}
@@ -47,6 +45,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: oven-sh/setup-bun@v2.2.0
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
@@ -55,6 +54,9 @@ jobs:
       - run: scripts/verify.sh
       - name: Check the shared Alchemy state store version
         if: ${{ !inputs.upgrade_state_store }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           want=$(sed -nE 's/^export const STATE_STORE_VERSION = ([0-9]+).*/\1/p' node_modules/@alchemy.run/cloudflare/src/StateStore/Api.ts)
           [ -n "$want" ] || { echo "::error::Cannot read STATE_STORE_VERSION from @alchemy.run/cloudflare."; exit 1; }
@@ -75,8 +77,17 @@ jobs:
           fi
           echo "State store v$have matches this repo's Alchemy."
       - name: Refuse a plan that replaces or deletes a resource
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CCTV_RELAY_SECRET: ${{ secrets.CCTV_RELAY_SECRET }}
         run: bun scripts/deploy-guard.ts --yes ${{ inputs.allow_destroy && github.ref == 'refs/heads/main' && '--allow-destroy' || '' }}
-      - run: bunx alchemy deploy --stage prod --yes | tee deploy.log
+      - name: Deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CCTV_RELAY_SECRET: ${{ secrets.CCTV_RELAY_SECRET }}
+        run: bunx alchemy deploy --stage prod --yes | tee deploy.log
       - name: Check production answers the page, its assets and the API Worker
         run: |
           url=$(sed -nE "s/.*url: '(https:[^']+)'.*/\1/p" deploy.log | tail -n 1)
