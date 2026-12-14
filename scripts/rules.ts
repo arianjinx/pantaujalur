@@ -1,6 +1,8 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { checks } from "./gate";
+
 const root = join(import.meta.dir, "..");
 const SKIP = new Set<string>();
 const CODE = /\.(tsx?|jsx?|mjs|css)$/;
@@ -10,7 +12,10 @@ const ALLOWED_MARKDOWN = new Set(["AGENTS.md", "README.md", "GOAL.md"]);
 const ALLOWED_DOCS = new Set(["docs/DEVIATIONS.md"]);
 const DIRECTIVE =
   /^\s*(\/\/\/|\/\/\s*@(?:ts-|vite-|jsx)|\/\/\s*eslint-|\/\/\s*noinspection|\/\*\*?[\s*]*eslint-)/;
-const LOCAL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']\.{1,2}\//;
+const LOCAL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']*)/;
+const ALCHEMY_INPUTS = new Set(
+  checks.find((check) => check.name === "alchemy")?.inputs,
+);
 const TEST_FILE = /\.(test|spec)\.(tsx?|jsx?|mjs)$/;
 const ALLOWED_TESTS = new Set([
   "apps/relay/server.test.ts",
@@ -98,7 +103,8 @@ for (const file of files) {
       !/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/.test(use[1])
     )
       broken.push(`${file}:${index + 1}: pin the action to a full commit SHA`);
-    if (file === "alchemy.run.ts" && LOCAL_IMPORT.test(line))
+    const local = file === "alchemy.run.ts" && line.match(LOCAL_IMPORT);
+    if (local && !ALCHEMY_INPUTS.has(join(local[1]) + ".ts"))
       broken.push(
         `${file}:${index + 1}: imports a local file, which the cached alchemy check in scripts/gate.ts does not see; add the file to that check's inputs, then allow it here`,
       );

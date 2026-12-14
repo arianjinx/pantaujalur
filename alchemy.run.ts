@@ -9,6 +9,8 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { type LimitName, LIMITS } from "./apps/app/src/worker/limits";
+
 const APP_DOMAIN = process.env.APP_DOMAIN || undefined;
 const RELAY_HOSTNAME = process.env.RELAY_HOSTNAME || undefined;
 const RELAY_ZONE = process.env.RELAY_ZONE || undefined;
@@ -25,6 +27,12 @@ const relayEnv = (stage: string) => {
       }
     : undefined;
 };
+
+const rateLimit = (name: LimitName) =>
+  Cloudflare.Workers.RateLimit(name, {
+    namespaceId: LIMITS[name].namespaceId,
+    simple: LIMITS[name].simple,
+  });
 
 export const Website = Cloudflare.Website.EffectUI(
   "Website",
@@ -46,7 +54,11 @@ export const Website = Cloudflare.Website.EffectUI(
         logs: { enabled: true, invocationLogs: true },
       },
       dev: { port: Number(process.env.PORT ?? 1337) },
-      env: relayEnv(stage),
+      env: {
+        ...relayEnv(stage),
+        GEO_LIMIT: rateLimit("GEO_LIMIT"),
+        CITY_LIMIT: rateLimit("CITY_LIMIT"),
+      },
     })),
   ),
 ).pipe(adopt(true));

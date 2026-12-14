@@ -15,6 +15,7 @@ import {
 } from "../server/geo";
 import { placeFromMapsLink } from "../server/gmaps";
 import { streamFile } from "../server/stream";
+import type { LimitName } from "./limits";
 
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -125,16 +126,54 @@ async function withBrowserCache(
   });
 }
 
+const TOO_MANY = JSON.stringify({
+  _tag: "Unavailable",
+  message: "Too many requests. Wait a few seconds and try again.",
+});
+
+type Limiter = {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+};
+type LimitedEnv = Record<LimitName, Limiter>;
+
+const LIMITED_PATHS: Record<LimitName, readonly string[]> = {
+  GEO_LIMIT: [API.route, API.places, API.pointLabel, API.mapsPlace],
+  CITY_LIMIT: [API.cameras, `${API.stream}/`, `${API.frame}/`],
+};
+
+const limiterFor = (pathname: string) =>
+  (Object.keys(LIMITED_PATHS) as LimitName[]).find((name) =>
+    LIMITED_PATHS[name].some((path) => pathname.startsWith(path)),
+  );
+
+async function overLimit(request: Request, env: LimitedEnv) {
+  const name = limiterFor(new URL(request.url).pathname);
+  if (name === undefined) return false;
+  const key = request.headers.get("cf-connecting-ip") ?? "unknown";
+  const { success } = await env[name].limit({ key });
+  return !success;
+}
+
 export default {
-  fetch: (
+  fetch: async (
     request: Request,
-    _env: unknown,
+    env: LimitedEnv,
     ctx: { waitUntil(promise: Promise<unknown>): void },
-  ) =>
-    withBrowserCache(
+  ) => {
+    if (await overLimit(request, env))
+      return new Response(TOO_MANY, {
+        status: 429,
+        headers: {
+          "Content-Type": "application/json",
+          "Retry-After": "10",
+          "Cache-Control": "no-store",
+        },
+      });
+    return withBrowserCache(
       request,
       Context.make(WorkerContext, {
         waitUntil: (promise) => ctx.waitUntil(promise),
       }),
-    ),
+    );
+  },
 };

@@ -49,6 +49,7 @@ export const checks: Check[] = [
     cmd: ["bun", "run", "typecheck:alchemy"],
     inputs: [
       "alchemy.run.ts",
+      "apps/app/src/worker/limits.ts",
       "scripts/tsconfig.deploy.json",
       "scripts/tsconfig.json",
       "tsconfig.base.json",

@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import * as RateLimit from "@alchemy.run/cloudflare-runtime/core/bindings/rate-limit/RateLimit";
 import cloudflare from "@alchemy.run/cloudflare-runtime/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type Plugin } from "vite";
+
+import { LIMITS } from "./src/worker/limits";
 
 const WORKER_MAIN = "src/worker/index.ts";
 const API_FIRST = ["/api/*"];
@@ -52,7 +55,17 @@ export default defineConfig({
           main: WORKER_MAIN,
           compatibilityDate: "2026-10-26",
           compatibilityFlags: ["nodejs_compat"],
-          worker: { name: "pantaujalur", bindings: [], assets: SPA_ASSETS },
+          worker: {
+            name: "pantaujalur",
+            bindings: (["GEO_LIMIT", "CITY_LIMIT"] as const).map((binding) =>
+              RateLimit.local({
+                binding,
+                namespaceId: LIMITS[binding].namespaceId,
+                simple: LIMITS[binding].simple,
+              }),
+            ),
+            assets: SPA_ASSETS,
+          },
         }),
   ],
 });
