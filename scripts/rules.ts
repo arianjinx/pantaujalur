@@ -153,6 +153,9 @@ if (!existsSync(join(root, "bun.lock")))
   broken.push("bun.lock: the lockfile stays committed");
 
 const read = (path: string) => readFileSync(join(root, path), "utf8");
+const agentInstall = JSON.parse(read(".agents/environment.json")).install;
+if (agentInstall !== "bash .agents/setup")
+  broken.push(".agents/environment.json: install must stay bash .agents/setup");
 const cursorInstall = JSON.parse(read(".cursor/environment.json")).install;
 if (cursorInstall !== "bash .agents/setup")
   broken.push(".cursor/environment.json: install must stay bash .agents/setup");

@@ -12,6 +12,14 @@ step() {
 
 can_sudo() { command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; }
 
+is_antigravity() {
+  [ -n "${ANTIGRAVITY_APP_DATA_DIR:-}" ] || [ -n "${JULES_SESSION_ID:-}" ]
+}
+
+is_amp_orb() {
+  [ "${AMP_ORB:-}" = 1 ]
+}
+
 version=$(sed -n 's/^[[:space:]]*"packageManager":[[:space:]]*"bun@\([^"]*\)".*/\1/p' package.json | head -n 1)
 if [ -z "$version" ]; then
   echo 'setup: package.json has no "packageManager": "bun@<version>"' >&2
@@ -24,10 +32,58 @@ if [ -z "$lint_bun" ]; then
   exit 1
 fi
 
+sha256_check() {
+  local expected=$1 file=$2
+  if command -v sha256sum >/dev/null 2>&1; then
+    echo "$expected  $file" | sha256sum -c --status - || return 1
+  else
+    echo "$expected  $file" | shasum -a 256 -c --status - || return 1
+  fi
+}
+
+persist_path_dir() {
+  local dir=$1
+  case ":$PATH:" in
+    *":$dir:"*) ;;
+    *) export PATH="$dir:$PATH" ;;
+  esac
+  if is_antigravity && [ -f "$HOME/.bashrc" ]; then
+    sed -i '/case \$- in/,/esac/d' "$HOME/.bashrc" 2>/dev/null || true
+    local line="export PATH=\"$dir:\$PATH\""
+    grep -qxF "$line" "$HOME/.bashrc" || echo "$line" >> "$HOME/.bashrc"
+  fi
+}
+
+install_binary() {
+  local src=$1 name=$2
+  if [ -w /usr/local/bin ]; then
+    install -m 755 "$src" "/usr/local/bin/$name"
+    echo "/usr/local/bin/$name"
+  elif can_sudo; then
+    sudo install -m 755 "$src" "/usr/local/bin/$name"
+    echo "/usr/local/bin/$name"
+  else
+    mkdir -p "$HOME/.local/bin"
+    install -m 755 "$src" "$HOME/.local/bin/$name"
+    persist_path_dir "$HOME/.local/bin"
+    echo "$HOME/.local/bin/$name"
+  fi
+}
+
+bun_sum() {
+  case "$1" in
+    1.4.4:linux-x64) echo bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c ;;
+    1.4.4:linux-x64-baseline) echo e0446eb55995772eb9894bebae9a6be368d985a8b9271ee124486f9946eedd76 ;;
+    1.4.4:linux-aarch64) echo baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e ;;
+    1.4.4:darwin-x64) echo 50a3491f73abc2fe81673171a85762d3bc2cc1680ccecadd983de99adf77977e ;;
+    1.4.4:darwin-aarch64) echo c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510 ;;
+  esac
+}
+
 pinned_bun() {
   local bin
-  for bin in /usr/local/bin/bun "$(command -v bun || true)" "${BUN_INSTALL:-$HOME/.bun}/bin/bun"; do
-    if [ -x "$bin" ] && [ "$("$bin" --version)" = "$version" ]; then
+  for bin in /usr/local/bin/bun "$(command -v bun || true)" "${BUN_INSTALL:-$HOME/.bun}/bin/bun" "$HOME/.bun/bin/bun" "$HOME/.local/bin/bun"; do
+    if [ -x "$bin" ] && [ "$("$bin" --version 2>/dev/null || true)" = "$version" ]; then
       echo "$bin"
       return
     fi
@@ -37,11 +93,53 @@ pinned_bun() {
 
 install_bun() {
   command -v unzip >/dev/null || { echo "setup: unzip is required to install Bun $version" >&2 && return 1; }
-  if can_sudo; then
-    curl -fsSL https://bun.sh/install | sudo env BUN_INSTALL=/usr/local bash -s "bun-v$version"
-  else
-    curl -fsSL https://bun.sh/install | bash -s "bun-v$version"
+  local os arch target sum dir dest
+  os=$(uname -s | tr '[:upper:]' '[:lower:]')
+  arch=$(uname -m)
+  case "$arch" in
+    x86_64 | amd64)
+      if [ "$os" = linux ] && ! grep -q avx2 /proc/cpuinfo 2>/dev/null; then
+        arch=x64-baseline
+      else
+        arch=x64
+      fi
+      ;;
+    aarch64 | arm64) arch=aarch64 ;;
+  esac
+  target="${os}-${arch}"
+  sum=$(bun_sum "${version}:${target}")
+  [ -n "$sum" ] || { echo "setup: no checksum for bun $version ($target); update bun_sum in .agents/setup" >&2 && return 1; }
+  dir=$(mktemp -d)
+  curl -fsSLo "$dir/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$version/bun-$target.zip" || { rm -rf "$dir" && return 1; }
+  sha256_check "$sum" "$dir/bun.zip" || { echo "setup: the bun download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
+  unzip -q "$dir/bun.zip" -d "$dir" || { rm -rf "$dir" && return 1; }
+  dest=$(install_binary "$dir/bun-$target/bun" bun) || { rm -rf "$dir" && return 1; }
+  rm -rf "$dir"
+  if [ "$dest" = /usr/local/bin/bun ] && can_sudo; then
+    sudo ln -sfn /usr/local/bin/bun /usr/local/bin/bunx
+  elif [ -w "$(dirname "$dest")" ]; then
+    ln -sfn "$dest" "$(dirname "$dest")/bunx"
   fi
+}
+
+align_bun_on_path() {
+  local bin=$1 current
+  if [ "$bin" != /usr/local/bin/bun ] && can_sudo; then
+    sudo ln -sfn "$bin" /usr/local/bin/bun
+    sudo ln -sfn "$bin" /usr/local/bin/bunx
+    bin=/usr/local/bin/bun
+  fi
+  current=$(command -v bun 2>/dev/null || true)
+  if [ -n "$current" ] && [ "$current" != "$bin" ] && [ "$("$current" --version 2>/dev/null || true)" != "$version" ]; then
+    if can_sudo; then
+      sudo ln -sfn "$bin" "$current"
+      sudo ln -sfn "$bin" "$(dirname "$current")/bunx"
+    else
+      persist_path_dir "$(dirname "$bin")"
+    fi
+  fi
+  export PATH="$(dirname "$bin"):$PATH"
+  hash -r
 }
 
 dependencies() {
@@ -50,23 +148,23 @@ dependencies() {
     echo "setup: expected Bun $version" >&2
     return 1
   }
-  if [ "$bin" != /usr/local/bin/bun ] && can_sudo; then
-    sudo ln -sfn "$bin" /usr/local/bin/bun
-    bin=/usr/local/bin/bun
-  fi
-  export PATH="$(dirname "$bin"):$PATH"
-  hash -r
+  align_bun_on_path "$bin"
+  bun --version
   bun install --frozen-lockfile
 }
 
 lint_cli() { bun x "$lint_bun" --version; }
 
-amd64_orb_with_sudo() {
-  [ "${AMP_ORB:-}" = 1 ] && [ "$(dpkg --print-architecture 2>/dev/null || true)" = amd64 ] && can_sudo
+has_chrome() {
+  command -v google-chrome >/dev/null 2>&1 || [ -x "${CHROME_EXECUTABLE:-}" ] || [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]
+}
+
+amd64_cloud_with_sudo() {
+  (is_amp_orb || is_antigravity) && [ "$(dpkg --print-architecture 2>/dev/null || true)" = amd64 ] && can_sudo
 }
 
 google_chrome() {
-  if ! command -v google-chrome >/dev/null; then
+  if ! has_chrome; then
     local dir
     dir=$(mktemp -d)
     curl -fsSLo "$dir/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
@@ -74,7 +172,11 @@ google_chrome() {
     sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$dir/chrome.deb"
     rm -rf "$dir"
   fi
-  google-chrome --version
+  if command -v google-chrome >/dev/null 2>&1; then
+    google-chrome --version
+  elif [ -x "${CHROME_EXECUTABLE:-}" ]; then
+    "$CHROME_EXECUTABLE" --version
+  fi
 }
 
 gitleaks_version=8.30.1
@@ -97,16 +199,10 @@ gitleaks_cli() {
     sum=$(gitleaks_sum "$target")
     [ -n "$sum" ] || { echo "setup: no gitleaks build for $target, so scripts/verify.sh fails" >&2 && return 1; }
     dir=$(mktemp -d)
-    curl -fsSLo "$dir/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks_version/gitleaks_${gitleaks_version}_$target.tar.gz"
-    echo "$sum  $dir/gitleaks.tar.gz" | sha256sum -c --status - || { echo "setup: the gitleaks download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
+    curl -fsSLo "$dir/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks_version/gitleaks_${gitleaks_version}_$target.tar.gz" || { rm -rf "$dir" && return 1; }
+    sha256_check "$sum" "$dir/gitleaks.tar.gz" || { echo "setup: the gitleaks download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
     tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
-    if [ -w /usr/local/bin ]; then
-      install -m 755 "$dir/gitleaks" /usr/local/bin/gitleaks
-    elif can_sudo; then
-      sudo install -m 755 "$dir/gitleaks" /usr/local/bin/gitleaks
-    else
-      mkdir -p "$HOME/.local/bin" && install -m 755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks"
-    fi
+    install_binary "$dir/gitleaks" gitleaks >/dev/null
     rm -rf "$dir"
   fi
   gitleaks version
@@ -132,15 +228,9 @@ osv_scanner_cli() {
     sum=$(osv_scanner_sum "$target")
     [ -n "$sum" ] || { echo "setup: no osv-scanner build for $target, so scripts/verify.sh fails" >&2 && return 1; }
     dir=$(mktemp -d)
-    curl -fsSLo "$dir/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v$osv_scanner_version/osv-scanner_$target"
-    echo "$sum  $dir/osv-scanner" | sha256sum -c --status - || { echo "setup: the osv-scanner download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
-    if [ -w /usr/local/bin ]; then
-      install -m 755 "$dir/osv-scanner" /usr/local/bin/osv-scanner
-    elif can_sudo; then
-      sudo install -m 755 "$dir/osv-scanner" /usr/local/bin/osv-scanner
-    else
-      mkdir -p "$HOME/.local/bin" && install -m 755 "$dir/osv-scanner" "$HOME/.local/bin/osv-scanner"
-    fi
+    curl -fsSLo "$dir/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v$osv_scanner_version/osv-scanner_$target" || { rm -rf "$dir" && return 1; }
+    sha256_check "$sum" "$dir/osv-scanner" || { echo "setup: the osv-scanner download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
+    install_binary "$dir/osv-scanner" osv-scanner >/dev/null
     rm -rf "$dir"
   fi
   osv-scanner --version | grep -x "osv-scanner version: $osv_scanner_version"
@@ -153,6 +243,6 @@ step "lint CLI $lint_bun" lint_cli
 step "gitleaks $gitleaks_version" gitleaks_cli
 step "osv-scanner $osv_scanner_version" osv_scanner_cli
 step "git hooks" hooks
-if amd64_orb_with_sudo; then
+if has_chrome || amd64_cloud_with_sudo; then
   step "Google Chrome for Playwright and Lighthouse" google_chrome
 fi
