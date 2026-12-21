@@ -110,6 +110,7 @@ function bunfig(): Check {
 }
 
 function workflowFiles(): string[] {
+  if (!existsSync(WORKFLOWS)) return [];
   return readdirSync(WORKFLOWS)
     .filter((f) => /\.ya?ml$/.test(f))
     .map((f) => join(WORKFLOWS, f));
