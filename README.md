@@ -159,8 +159,11 @@ In the prod deploy, the Worker gets `CCTV_UPSTREAM_URL` from `RELAY_HOSTNAME`.
 | `bun run e2e:wall`    | Drives the camera wall at desktop and phone sizes                                                                                                                                                             |
 | `bun run e2e:places`  | Drives saved places and trips at phone size                                                                                                                                                                   |
 | `bun run supply`      | Checks the supply chain: exact pins, no install scripts, and only pinned packages run with `bunx`. `bun scripts/supply.ts --advisories` runs only osv-scanner on every tracked lockfile; it needs api.osv.dev |
-| `scripts/verify.sh`   | The gate: the repository rules, lint, typecheck, test and build, then the leak checks and, on every call, osv-scanner on every tracked lockfile. It ends with `verify: green`                                 |
+| `bash .agents/setup`  | Installs pinned Bun, `gitleaks`, `osv-scanner`, dependencies and git hooks. Safe to run twice                                                                                                                 |
+| `scripts/where`       | Reports whether this machine is an Antigravity cloud VM, an Amp orb, or a local machine, and checks required tools and deploy env presence                                                                    |
+| `scripts/verify.sh`   | The gate: ship and supply checks, repository rules, lint, typecheck, test and build, then secret scans and osv-scanner on every tracked lockfile. It ends with `verify: green`                                |
 | `scripts/score`       | Prints the score of each rung in `GOAL.md` as one JSON line. `--all` lists every failing case                                                                                                                 |
+| `bun run deploy`      | Runs the gate, checks the shared Alchemy state store version, runs `deploy-guard`, deploys `main` to Cloudflare with Alchemy, and checks the live site                                                        |
 | `bun run demo:record` | Records a walkthrough of the running app and edits it into a video with Remotion, in `apps/video/`                                                                                                            |
 | `bun run brand`       | Renders the icons, favicons and share images in `apps/app/public/` and `brand/` from the SVGs in `brand/`                                                                                                     |
 
@@ -168,15 +171,15 @@ The three e2e scripts need `bun run dev` running and a network the city accepts.
 
 ## Deploy
 
-Every deploy is your own: your Cloudflare account, your relay and your secrets. The repository names no hosted instance, and a fork deploys nothing until you set its secrets.
+Every deploy is your own: your Cloudflare account, your relay and your secrets. The repository names no hosted instance, and a push deploys nothing.
 
-The app runs on a Cloudflare Worker, deployed with [Alchemy](https://alchemy.run). A deploy runs only by hand:
+The app runs on a Cloudflare Worker, deployed with [Alchemy](https://alchemy.run) directly from your machine or cloud agent (Antigravity cloud VM or Amp orb):
 
 ```sh
-gh workflow run deploy.yml
+bun run deploy
 ```
 
-The workflow runs the supply check, lint, typecheck, test and build. It then checks the account's Alchemy state store version and runs `alchemy deploy --stage prod`. It skips when `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID` is unset, as in a fork.
+`bun run deploy` checks that the working tree is clean on `main`, runs `scripts/verify.sh`, checks the account's Alchemy state store version, runs `scripts/deploy-guard.ts` to refuse replacing or deleting resources without `--allow-destroy`, runs `alchemy deploy --stage prod --yes`, and verifies the live page, its JS bundle, `/manifest.webmanifest`, and `/api/*`.
 
 The city answers `403` to Cloudflare, so the Worker cannot reach it directly. It goes through `apps/relay/`, a small Bun server on a machine the city accepts, behind a Cloudflare Tunnel:
 
@@ -190,8 +193,8 @@ To set it up:
 
 1. Make a Cloudflare API token. On the account, it needs Workers Scripts: Edit, Secrets Store: Edit and Cloudflare Tunnel: Edit. On the relay's zone, it needs Zone: Read and DNS: Edit.
 2. Make a relay secret with `openssl rand -hex 32`.
-3. Set these repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CCTV_RELAY_SECRET`, `RELAY_HOSTNAME`, `RELAY_ZONE`, and `APP_DOMAIN` if you want one. [Configuration](#configuration) says what each holds.
-4. Run `gh workflow run deploy.yml`. The first deploy creates the Worker, the tunnel and the relay's DNS record.
+3. Export these environment variables (or save them in Antigravity saved credentials / Amp personal secrets): `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CCTV_RELAY_SECRET`, `RELAY_HOSTNAME`, `RELAY_ZONE`, and `APP_DOMAIN` if you want one. [Configuration](#configuration) says what each holds.
+4. Run `bun run deploy`. The first deploy creates the Worker, the tunnel and the relay's DNS record.
 5. Install the relay on your machine, with the same secret:
 
    ```sh
