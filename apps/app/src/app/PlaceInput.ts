@@ -313,13 +313,15 @@ export const PlaceInput = PlaceInputDef.make({
                       .class("text-xs text-slate-500")
                       .children(SOURCE_NOTE[place.source] ?? ""),
                 ),
-                h.div.class("flex shrink-0 items-center gap-3").children(
+                h.div.class("-my-2 -mr-3 flex shrink-0 items-center").children(
                   h.button
                     .attr("type", "button")
                     .class(
-                      savedName !== undefined
-                        ? "text-amber-500"
-                        : "text-slate-400 hover:text-amber-500",
+                      `flex size-11 items-center justify-center ${
+                        savedName !== undefined
+                          ? "text-amber-500"
+                          : "text-slate-400 hover:text-amber-500"
+                      }`,
                     )
                     .attrs({
                       "aria-label":
@@ -364,7 +366,7 @@ export const PlaceInput = PlaceInputDef.make({
                               "aria-label": `Name for ${field}`,
                             })
                             .class(
-                              "min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1.5 text-sm outline-none focus:border-blue-500",
+                              "min-h-11 min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1.5 text-base outline-none focus:border-blue-500",
                             )
                             .on("input", ({ value }) =>
                               Msg.UpdatedName({ value }),
@@ -383,7 +385,9 @@ export const PlaceInput = PlaceInputDef.make({
                       ),
                   h.button
                     .attr("type", "button")
-                    .class("text-slate-400 hover:text-slate-700")
+                    .class(
+                      "flex size-11 items-center justify-center text-slate-400 hover:text-slate-700",
+                    )
                     .attr("aria-label", `Clear ${field}`)
                     .on("click", Msg.ClickedClear())
                     .children(CloseIcon(h)),
@@ -448,7 +452,7 @@ export const PlaceInput = PlaceInputDef.make({
             })
             .value(model.text)
             .class(
-              "min-h-11 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500",
+              "min-h-11 w-full rounded-md border border-slate-300 px-3 py-2 text-base outline-none focus:border-blue-500",
             )
             .on("input", ({ value }) => Msg.UpdatedSearch({ value }))
             .on("focus", Msg.FocusedSearch())
@@ -484,7 +488,7 @@ export const PlaceInput = PlaceInputDef.make({
                                 "aria-selected": "false",
                               })
                               .class(
-                                "flex w-full items-baseline gap-2 px-3 py-2 text-left text-sm hover:bg-slate-100",
+                                "flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-100",
                               )
                               .on(
                                 "click",
@@ -577,7 +581,7 @@ export const PlaceInput = PlaceInputDef.make({
                                 "aria-selected": "false",
                               })
                               .class(
-                                "w-full px-3 py-2 text-left text-sm hover:bg-slate-100",
+                                "min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-slate-100",
                               )
                               .on("click", Msg.ClickedPlace({ place: result }))
                               .children(result.label),

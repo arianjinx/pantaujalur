@@ -23,6 +23,10 @@ type Layout = { cols: number; rows: number };
 
 const LAYOUTS: { query: string; layout: Layout }[] = [
   { query: "(min-width: 1024px)", layout: { cols: 3, rows: 2 } },
+  {
+    query: "(min-width: 640px) and (max-height: 500px)",
+    layout: { cols: 2, rows: 1 },
+  },
   { query: "(min-width: 640px)", layout: { cols: 2, rows: 2 } },
   { query: "(min-height: 760px)", layout: { cols: 1, rows: 3 } },
   { query: "(min-height: 560px)", layout: { cols: 1, rows: 2 } },
@@ -449,7 +453,7 @@ function Tile(h: H, entry: WallEntry, snapshot: TileSnapshot, now: number) {
               "aria-label": `Watch camera ${order} live: ${camera.name}`,
             })
             .class(
-              "pointer-events-auto inline-flex shrink-0 items-center gap-1 rounded bg-red-600 px-2 py-1 text-[11px] font-bold tracking-wide text-white uppercase hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none",
+              "pointer-events-auto inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded bg-red-600 px-2 py-1 text-[11px] font-bold tracking-wide text-white uppercase hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none",
             )
             .on("click", Msg.ClickedLive({ camera }))
             .on(
@@ -475,7 +479,7 @@ function WallButton(
     .attrs({ type: "button", "aria-label": label, title: label })
     .disabled(disabled)
     .on("click", message)
-    .class("wall-btn w-8 text-base leading-none")
+    .class("wall-btn w-11 text-base leading-none")
     .children(text);
 }
 
@@ -632,7 +636,9 @@ export const CameraWallNoDeps = CameraWallDef.make({
         "data-testid": "camera-wall",
         "data-captures-in-flight": String(capturing),
       })
-      .class("fixed inset-0 z-[1500] flex flex-col bg-slate-950 text-slate-100")
+      .class(
+        "fixed inset-0 z-[1500] flex flex-col bg-slate-950 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-slate-100",
+      )
       .children(
         h.header
           .class(
@@ -660,7 +666,7 @@ export const CameraWallNoDeps = CameraWallDef.make({
                 .class("text-xs text-slate-300 tabular-nums")
                 .attr("data-testid", "wall-page-indicator")
                 .children(pageIndicator(first, last, camerasOnRoute.length)),
-            h.div.class("flex items-center gap-1").children(
+            h.div.class("flex flex-wrap items-center gap-1").children(
               h.button
                 .attr("type", "button")
                 .class("wall-btn mr-1 px-3")
@@ -748,7 +754,7 @@ export const CameraWallNoDeps = CameraWallDef.make({
           ),
         h.nav
           .attr("aria-label", "Wall pages")
-          .class("flex items-center gap-1 px-3 pt-1 pb-3")
+          .class("flex items-center gap-1 px-3")
           .children(
             h.span
               .class(
@@ -764,7 +770,7 @@ export const CameraWallNoDeps = CameraWallDef.make({
                   "aria-current": index === activePage ? "page" : undefined,
                 })
                 .on("click", Msg.ClickedPage({ page: index }))
-                .class("group flex h-4 min-w-0 flex-1 items-center")
+                .class("group flex h-11 min-w-0 flex-1 items-center")
                 .children(
                   h.span.class(
                     `h-1 w-full rounded-full ${

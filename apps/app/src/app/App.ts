@@ -376,7 +376,7 @@ function YourTrips(h: H, model: AppModel) {
                 h.button
                   .attr("type", "button")
                   .class(
-                    "rounded-l-full py-1.5 pr-1 pl-3 font-medium text-slate-800 hover:bg-slate-50",
+                    "min-h-11 rounded-l-full py-1.5 pr-1 pl-3 font-medium text-slate-800 hover:bg-slate-50",
                   )
                   .on(
                     "click",
@@ -389,7 +389,7 @@ function YourTrips(h: H, model: AppModel) {
                 h.button
                   .attrs({ type: "button", "aria-label": `Forget ${name}` })
                   .class(
-                    "rounded-r-full py-1.5 pr-3 pl-1.5 text-slate-400 hover:text-slate-700",
+                    "flex min-h-11 min-w-11 items-center justify-center rounded-r-full text-slate-400 hover:text-slate-700",
                   )
                   .on("click", Msg.ClickedForgetTrip({ trip }))
                   .children(CloseIcon(h, "size-3.5")),
@@ -442,7 +442,7 @@ function ManagePlaces(h: H, model: AppModel) {
           "aria-label": "Manage places",
         })
         .class(
-          "relative max-h-[80dvh] w-full max-w-md overflow-y-auto rounded-t-xl bg-white p-4 shadow-2xl md:rounded-xl",
+          "relative max-h-[80dvh] w-full max-w-md overflow-y-auto rounded-t-xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl md:rounded-xl md:pb-4",
         )
         .children(
           h.div
@@ -472,7 +472,7 @@ function ManagePlaces(h: H, model: AppModel) {
                             `Name for ${shortLabel(place.place.label)}`,
                           )
                           .class(
-                            "w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm font-medium outline-none focus:border-blue-500",
+                            "min-h-11 w-full rounded-md border border-slate-300 px-2 py-1.5 text-base font-medium outline-none focus:border-blue-500",
                           )
                           .on("input", ({ value }) =>
                             Msg.UpdatedPlaceName({ id: place.id, value }),
@@ -524,7 +524,7 @@ function CameraList(
           .children(
             "within",
             h.select
-              .class("rounded border border-slate-300 px-1 py-0.5")
+              .class("min-h-11 rounded border border-slate-300 px-1 text-base")
               .value(String(bufferM))
               .on("change", ({ value }) => Msg.ChangedBuffer({ value }))
               .children(
@@ -778,7 +778,7 @@ export const AppNoDeps = AppDef.make({
       .children(
         h.aside
           .class(
-            "order-2 min-h-0 flex-1 space-y-5 overflow-y-auto border-slate-200 p-4 md:order-1 md:w-[400px] md:flex-none md:border-r",
+            "order-2 min-h-0 flex-1 panel-safe space-y-5 overflow-y-auto border-slate-200 md:order-1 md:w-[400px] md:flex-none md:border-r",
           )
           .children(
             h.header
@@ -845,7 +845,7 @@ export const AppNoDeps = AppDef.make({
                   h.button
                     .attr("type", "button")
                     .class(
-                      "shrink-0 rounded-md border border-slate-300 px-2 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50",
+                      "min-h-11 shrink-0 rounded-md border border-slate-300 px-2 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50",
                     )
                     .disabled(camerasResult.waiting)
                     .on("click", Msg.ClickedRetryCameras())
@@ -910,7 +910,7 @@ export const AppNoDeps = AppDef.make({
               h.button
                 .attr("type", "button")
                 .class(
-                  "w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700",
+                  "min-h-11 w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700",
                 )
                 .on("pointerdown", ({ pointerType }) =>
                   Msg.PressedWatchAll({ pointerType }),

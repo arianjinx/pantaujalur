@@ -182,7 +182,7 @@ export const CameraPlayer = Html.component({
     const { camera } = h.props;
     return h.div
       .class(
-        "fixed inset-0 z-[2000] flex items-center justify-center bg-black/60 p-3",
+        "fixed inset-0 z-[2000] flex items-center justify-center bg-black/60 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]",
       )
       .children(
         h.div
@@ -196,7 +196,7 @@ export const CameraPlayer = Html.component({
             "aria-label": `Live camera: ${camera.name}`,
           })
           .class(
-            "relative w-full max-w-3xl overflow-hidden rounded-lg bg-white shadow-2xl",
+            "relative max-h-full w-full max-w-3xl overflow-y-auto rounded-lg bg-white shadow-2xl",
           )
           .children(
             h.div

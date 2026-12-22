@@ -22,14 +22,45 @@ body {
 }
 
 @layer components {
+  .panel-safe {
+    padding: 1rem calc(1rem + env(safe-area-inset-right))
+      calc(1rem + env(safe-area-inset-bottom))
+      calc(1rem + env(safe-area-inset-left));
+  }
+  @media (width >= 48rem) {
+    .panel-safe {
+      padding-top: calc(1rem + env(safe-area-inset-top));
+      padding-right: 1rem;
+    }
+  }
   .btn {
     @apply min-h-11 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50;
   }
   .wall-btn {
-    @apply h-8 rounded-md border border-white/15 bg-white/5 text-xs font-medium text-slate-100 hover:bg-white/15 disabled:opacity-30 disabled:hover:bg-white/5;
+    @apply h-11 rounded-md border border-white/15 bg-white/5 text-xs font-medium text-slate-100 hover:bg-white/15 disabled:opacity-30 disabled:hover:bg-white/5;
   }
   .btn-active {
     @apply border-blue-500 bg-blue-50 text-blue-700;
+  }
+}
+
+.leaflet-container .leaflet-top {
+  top: env(safe-area-inset-top);
+}
+
+.leaflet-container .leaflet-right {
+  right: env(safe-area-inset-right);
+}
+
+@media (width < 48rem) {
+  .leaflet-container .leaflet-left {
+    left: env(safe-area-inset-left);
+  }
+}
+
+@media (width >= 48rem) {
+  .leaflet-container .leaflet-bottom {
+    bottom: env(safe-area-inset-bottom);
   }
 }
 
