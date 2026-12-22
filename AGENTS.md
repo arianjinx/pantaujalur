@@ -63,9 +63,10 @@ pushes. A push deploys nothing.
 `bun run deploy` (`scripts/deploy.ts`) deploys `main` to Cloudflare with
 Alchemy directly from an agent machine (Antigravity cloud VM, Amp orb, or local
 machine). It and `bun run relay:deploy` run through `scripts/with-env`: an
-Amp orb loads the values from Infisical and runs nothing when a name
-`.env.example` requires is missing there, and every other machine uses its own
-environment. GitHub Actions is not used for deploys.
+Amp orb, or a machine with an Infisical universal auth login, loads the values
+from Infisical and runs nothing when a name `.env.example` requires is missing
+there, and a machine with neither keeps its own values. GitHub Actions is not
+used for deploys.
 
 Before launch (while `LAUNCH.md` is below stage 5), an agent may run
 `bun run deploy` once the gate is green on the pushed commit. After launch,
