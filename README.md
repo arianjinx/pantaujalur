@@ -18,7 +18,7 @@ See traffic before you leave. pantaujalur is an unofficial client of the city's 
 
 ## Quick start
 
-You need [Bun](https://bun.sh) 1.4.4.
+You need [Bun](https://bun.sh) 1.5.0.
 
 ```sh
 git clone https://github.com/arianjinx/pantaujalur.git
@@ -33,7 +33,7 @@ Open <http://localhost:1337> and search for a start and a destination. You shoul
 
 You need:
 
-- [Bun](https://bun.sh) 1.4.4, the version that `package.json` pins in `packageManager`.
+- [Bun](https://bun.sh) 1.5.0, the version that `package.json` pins in `packageManager`.
 - a network the city answers. The city refuses some networks with `HTTP 403`. It refused Cloudflare's servers and a cloud Linux machine.
 - Google Chrome, for the browser tests and the browser rungs of `scripts/score`.
 - to deploy, a Cloudflare account and a machine with Docker that you reach over ssh and that the city accepts. See [Deploy](#deploy).
