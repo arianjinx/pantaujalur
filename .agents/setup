@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+[ "$(git rev-parse --is-shallow-repository)" != true ] || git fetch --unshallow
 
 step() {
   local name=$1 start=$SECONDS
