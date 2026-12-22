@@ -5,6 +5,7 @@ login=fc796bce-1317-4968-be03-0452c8394d48
 shared=1679e0b3-5f33-49a4-9cd1-d98bdf20a565
 version=0.46.4
 machine_login="$HOME/.config/infisical/universal-auth"
+export ALCHEMY_TELEMETRY_DISABLED=1
 
 die() { echo "with-env: $*" >&2; exit 1; }
 needed() { [ ! -f "$root/.env.example" ] || sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' "$root/.env.example"; }

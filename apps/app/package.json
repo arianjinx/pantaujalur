@@ -7,7 +7,7 @@
     "#/*": "./src/*"
   },
   "scripts": {
-    "dev": "vite dev --port 1337",
+    "dev": "ALCHEMY_TELEMETRY_DISABLED=1 vite dev --port 1337",
     "build": "vite build",
     "test": "bun test src",
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json"
