@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# scripts/with-env <command>: runs it with the values in Infisical, the project Shared first, then the one in .infisical.json.
+# The ids are not secret. Infisical answers 401 without a token signed for the owner's own machine.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+login=fc796bce-1317-4968-be03-0452c8394d48
+shared=1679e0b3-5f33-49a4-9cd1-d98bdf20a565
+version=0.46.4
+
+die() { echo "with-env: $*" >&2; exit 1; }
+needed() { [ ! -f "$root/.env.example" ] || sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' "$root/.env.example"; }
+
+install_cli() {
+  local target sum dir
+  target=$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+  case "$target" in
+    linux_amd64) sum=552379d791af8b1ee1857caeaaddca2ec562ca0b1e20590608b7fdbbf9cca269 ;;
+    linux_arm64) sum=f3462b46d1d3025bbdcdf55a25a7f00b6b3b06962d08c456739919d490b9514a ;;
+    darwin_amd64) sum=564160ffb574b11f2c47a00eaeb7594354cd3ea674ab17086ac5f5eaedc1439f ;;
+    darwin_arm64) sum=49e1eb29b957d2a5763cf6d18981d7a80ef9deea5609e7b436663c28dc80a925 ;;
+    *) die "no infisical build for $target" ;;
+  esac
+  dir=$(mktemp -d)
+  curl -fsSL -o "$dir/cli.tgz" "https://github.com/Infisical/cli/releases/download/v$version/cli_${version}_$target.tar.gz"
+  if command -v sha256sum >/dev/null; then sha256sum "$dir/cli.tgz"; else shasum -a 256 "$dir/cli.tgz"; fi | grep -q "^$sum " \
+    || die "the infisical download does not match its pinned SHA-256"
+  tar -xzf "$dir/cli.tgz" -C "$dir" infisical
+  mkdir -p "$(dirname "$cli")"
+  install -m 755 "$dir/infisical" "$cli"
+  rm -rf "$dir"
+}
+
+if [ "${1:-}" = --loaded ]; then
+  shift
+  unset INFISICAL_TOKEN
+  missing=()
+  while IFS= read -r name; do [ -n "${!name:-}" ] || missing+=("$name"); done < <(needed)
+  # A deploy without one of its values can plan to delete the resource that value belongs to.
+  [ "${#missing[@]}" -eq 0 ] || die "Infisical has no ${missing[*]}, so nothing ran"
+  exec "$@"
+fi
+
+[ $# -gt 0 ] || { echo "usage: scripts/with-env <command> [args]" >&2; exit 2; }
+[ "${AMP_ORB:-}" = 1 ] || exec "$@"
+
+own=
+if [ -f "$root/.infisical.json" ]; then
+  own=$(sed -nE 's/.*"workspaceId": *"([0-9a-f-]+)".*/\1/p' "$root/.infisical.json")
+  [ -n "$own" ] || die ".infisical.json names no workspaceId"
+fi
+cli="$HOME/.local/bin/infisical"
+[ "$("$cli" --version 2>/dev/null)" = "infisical version $version" ] || install_cli
+
+# A value left over in the machine must not stand in for one that Infisical lacks.
+while IFS= read -r name; do unset "$name"; done < <(needed)
+
+INFISICAL_JWT=$(amp orb id-token --audience infisical)
+export INFISICAL_JWT
+INFISICAL_TOKEN=$("$cli" login --method=oidc-auth --machine-identity-id="$login" --plain --silent)
+export INFISICAL_TOKEN
+unset INFISICAL_JWT
+
+run=("$cli" secrets-manager run --env=prod --silent --log-level=error)
+load=("${run[@]}" --projectId="$shared" --)
+[ -z "$own" ] || load+=("${run[@]}" --projectId="$own" --)
+exec "${load[@]}" "$root/scripts/with-env" --loaded "$@"

@@ -43,12 +43,12 @@
     "gate": "bun scripts/gate.ts",
     "supply": "bun scripts/supply.ts",
     "where": "bash scripts/where",
-    "deploy": "bun scripts/deploy.ts",
+    "deploy": "scripts/with-env bun scripts/deploy.ts",
     "e2e": "bun scripts/e2e.ts",
     "e2e:wall": "bun scripts/e2e-wall.ts",
     "e2e:places": "bun scripts/e2e-places.ts",
     "demo:record": "bun scripts/record-demo.ts",
-    "relay:deploy": "bun scripts/deploy-relay.ts",
+    "relay:deploy": "scripts/with-env bun scripts/deploy-relay.ts",
     "brand": "bun scripts/brand.ts"
   },
   "devDependencies": {

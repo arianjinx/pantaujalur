@@ -193,7 +193,7 @@ To set it up:
 
 1. Make a Cloudflare API token. On the account, it needs Workers Scripts: Edit, Secrets Store: Edit and Cloudflare Tunnel: Edit. On the relay's zone, it needs Zone: Read and DNS: Edit.
 2. Make a relay secret with `openssl rand -hex 32`.
-3. Export these environment variables (or save them in Antigravity saved credentials / Amp personal secrets): `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CCTV_RELAY_SECRET`, `RELAY_HOSTNAME`, `RELAY_ZONE` and `APP_DOMAIN`. `bun run deploy` stops when one is missing. [Configuration](#configuration) says what each holds.
+3. Export these environment variables (or save them in Antigravity saved credentials): `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CCTV_RELAY_SECRET`, `RELAY_HOSTNAME`, `RELAY_ZONE` and `APP_DOMAIN`. `bun run deploy` stops when one is missing. [Configuration](#configuration) says what each holds. In an Amp orb, `scripts/with-env` ignores these and loads them from the Infisical projects it names, so your own copy needs its own ids in `scripts/with-env` and `.infisical.json`.
 4. Run `bun run deploy`. The first deploy creates the Worker, the tunnel and the relay's DNS record.
 5. Install the relay on your machine, with the same secret:
 

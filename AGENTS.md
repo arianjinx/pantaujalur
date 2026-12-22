@@ -9,7 +9,8 @@ green.
 ## Commands
 
 - Setup, once per machine and safe to repeat: `bash .agents/setup`
-- Machine and env check: `scripts/where`
+- Machine and env check: `scripts/where`, and in an Amp orb
+  `scripts/with-env scripts/where` for the deploy values
 - Gate, every check: `scripts/verify.sh`
 - Score: `scripts/score`
 - Run: `bun run dev` serves http://localhost:1337 with no Cloudflare account
@@ -41,10 +42,9 @@ this session has it. Both cloud runtimes share `.agents/setup`,
   or explicit `git worktree add` paths. Never commit with the default
   `Antigravity` git identity; commit as the repository owner.
 - **Amp orbs**: Linux containers with `AMP_ORB=1`. Run `bash .agents/setup`
-  once per orb. Secrets come from Amp personal secrets (never duplicate
-  `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID` as project secrets). Run
-  the gate, unit/build/UI/speed checks, and `bun run deploy` here. Keep each
-  task in its own orb or git worktree.
+  once per orb. Run the gate, unit/build/UI/speed checks, and `bun run deploy`
+  here. Deploy values come from Infisical, which `scripts/with-env` reads with
+  the orb's own login. Keep each task in its own orb or git worktree.
 - **Local or Mac runner**: runs `bash .agents/setup`, `scripts/verify.sh`,
   `bun run dev`, `bun run deploy`, `bun run relay:deploy` over SSH, and live
   R5 flows (`SCORE_FLOWS=1 scripts/score`) on a network the city accepts.
@@ -62,8 +62,10 @@ pushes. A push deploys nothing.
 
 `bun run deploy` (`scripts/deploy.ts`) deploys `main` to Cloudflare with
 Alchemy directly from an agent machine (Antigravity cloud VM, Amp orb, or local
-machine) using secrets in the environment. GitHub Actions is not used for
-deploys.
+machine). It and `bun run relay:deploy` run through `scripts/with-env`: an
+Amp orb loads the values from Infisical and runs nothing when a name
+`.env.example` requires is missing there, and every other machine uses its own
+environment. GitHub Actions is not used for deploys.
 
 Before launch (while `LAUNCH.md` is below stage 5), an agent may run
 `bun run deploy` once the gate is green on the pushed commit. After launch,
