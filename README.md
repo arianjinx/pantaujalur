@@ -116,15 +116,15 @@ Know these limits before you rely on the app:
 
 `bun run dev` needs no configuration. The Worker reads these variables only for the relay and the deploy:
 
-| Variable                | Default       | Required              | Meaning                                                                                             |
-| ----------------------- | ------------- | --------------------- | --------------------------------------------------------------------------------------------------- |
-| `CCTV_UPSTREAM_URL`     | unset         | No                    | The relay's URL. When it is unset, the server calls the city directly                               |
-| `CCTV_RELAY_SECRET`     | unset         | With the relay        | The secret the server sends to the relay in `x-relay-secret`. The relay needs 32 characters or more |
-| `RELAY_HOSTNAME`        | unset         | With `RELAY_ZONE`     | Deploy only. The relay's public hostname, such as `cctv-relay.example.com`                          |
-| `RELAY_ZONE`            | unset         | With `RELAY_HOSTNAME` | Deploy only. The Cloudflare zone of that hostname, such as `example.com`                            |
-| `APP_DOMAIN`            | `workers.dev` | No                    | Deploy only. A custom domain for the app, and the host of its link preview image                    |
-| `CLOUDFLARE_API_TOKEN`  | unset         | To deploy             | A Cloudflare API token. [Deploy](#deploy) lists its permissions                                     |
-| `CLOUDFLARE_ACCOUNT_ID` | unset         | To deploy             | The Cloudflare account ID                                                                           |
+| Variable                | Default | Required  | Meaning                                                                                             |
+| ----------------------- | ------- | --------- | --------------------------------------------------------------------------------------------------- |
+| `CCTV_UPSTREAM_URL`     | unset   | No        | The relay's URL. When it is unset, the server calls the city directly                               |
+| `CCTV_RELAY_SECRET`     | unset   | To deploy | The secret the server sends to the relay in `x-relay-secret`. The relay needs 32 characters or more |
+| `RELAY_HOSTNAME`        | unset   | To deploy | Deploy only. The relay's public hostname, such as `cctv-relay.example.com`                          |
+| `RELAY_ZONE`            | unset   | To deploy | Deploy only. The Cloudflare zone of that hostname, such as `example.com`                            |
+| `APP_DOMAIN`            | unset   | To deploy | Deploy only. A custom domain for the app, and the host of its link preview image                    |
+| `CLOUDFLARE_API_TOKEN`  | unset   | To deploy | A Cloudflare API token. [Deploy](#deploy) lists its permissions                                     |
+| `CLOUDFLARE_ACCOUNT_ID` | unset   | To deploy | The Cloudflare account ID                                                                           |
 
 In the prod deploy, the Worker gets `CCTV_UPSTREAM_URL` from `RELAY_HOSTNAME`.
 
@@ -193,7 +193,7 @@ To set it up:
 
 1. Make a Cloudflare API token. On the account, it needs Workers Scripts: Edit, Secrets Store: Edit and Cloudflare Tunnel: Edit. On the relay's zone, it needs Zone: Read and DNS: Edit.
 2. Make a relay secret with `openssl rand -hex 32`.
-3. Export these environment variables (or save them in Antigravity saved credentials / Amp personal secrets): `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CCTV_RELAY_SECRET`, `RELAY_HOSTNAME`, `RELAY_ZONE`, and `APP_DOMAIN` if you want one. [Configuration](#configuration) says what each holds.
+3. Export these environment variables (or save them in Antigravity saved credentials / Amp personal secrets): `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CCTV_RELAY_SECRET`, `RELAY_HOSTNAME`, `RELAY_ZONE` and `APP_DOMAIN`. `bun run deploy` stops when one is missing. [Configuration](#configuration) says what each holds.
 4. Run `bun run deploy`. The first deploy creates the Worker, the tunnel and the relay's DNS record.
 5. Install the relay on your machine, with the same secret:
 

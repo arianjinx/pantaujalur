@@ -67,8 +67,8 @@ deploys.
 
 Before launch (while `LAUNCH.md` is below stage 5), an agent may run
 `bun run deploy` once the gate is green on the pushed commit. After launch,
-only the owner deploys. `bun run deploy` requires `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` in the environment, verifies a clean `main` tree, runs
+only the owner deploys. `bun run deploy` requires every
+uncommented name in `.env.example` in the environment, verifies a clean `main` tree, runs
 `scripts/verify.sh`, checks the shared Alchemy state store version, runs
 `scripts/deploy-guard.ts` to refuse any plan that replaces or deletes a
 resource unless `--allow-destroy` is passed, runs `alchemy deploy --stage prod

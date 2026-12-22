@@ -6,14 +6,20 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const LIVE_RETRIES = 5;
 const LIVE_BACKOFF_MS = 2_000;
 
+const REQUIRED_ENV = [
+  "CLOUDFLARE_API_TOKEN",
+  "CLOUDFLARE_ACCOUNT_ID",
+  "APP_DOMAIN",
+  "RELAY_HOSTNAME",
+  "RELAY_ZONE",
+  "CCTV_RELAY_SECRET",
+];
+
 const USAGE = [
   "Usage: bun run deploy [--allow-destroy] [--upgrade-state-store] [--allow-branch]",
   "",
   "Deploys main to Cloudflare with Alchemy using environment secrets:",
-  "  CLOUDFLARE_API_TOKEN (required)",
-  "  CLOUDFLARE_ACCOUNT_ID (required)",
-  "  APP_DOMAIN (optional)",
-  "  RELAY_HOSTNAME, RELAY_ZONE, CCTV_RELAY_SECRET (optional, set together)",
+  ...REQUIRED_ENV.map((name) => `  ${name}`),
 ].join("\n");
 
 function fail(message: string): never {
@@ -35,18 +41,7 @@ function runSync(cmd: string[], inherit = true) {
 }
 
 function requireEnv() {
-  const missing: string[] = [];
-  for (const name of ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]) {
-    if (!process.env[name]?.trim()) missing.push(name);
-  }
-  const hasRelayHost = Boolean(process.env.RELAY_HOSTNAME?.trim());
-  const hasRelayZone = Boolean(process.env.RELAY_ZONE?.trim());
-  if (hasRelayHost !== hasRelayZone) {
-    fail("set RELAY_HOSTNAME and RELAY_ZONE together.");
-  }
-  if (hasRelayHost && !process.env.CCTV_RELAY_SECRET?.trim()) {
-    missing.push("CCTV_RELAY_SECRET");
-  }
+  const missing = REQUIRED_ENV.filter((name) => !process.env[name]?.trim());
   if (missing.length > 0) {
     fail(
       `missing required environment variable(s): ${missing.join(", ")}. See Deploys in AGENTS.md.`,
