@@ -9,7 +9,7 @@ green.
 ## Commands
 
 - Setup, once per machine and safe to repeat: `bash .agents/setup`
-- Runtime and tool check: `scripts/where`
+- Machine and env check: `scripts/where`
 - Gate, every check: `scripts/verify.sh`
 - Score: `scripts/score`
 - Run: `bun run dev` serves http://localhost:1337 with no Cloudflare account
@@ -27,7 +27,8 @@ holds the recorded inputs the tests and the meter replay.
 
 Run `scripts/where` first so you know whether this session runs on an
 Antigravity cloud VM, an Amp orb, or a local machine. Never assume tools from
-one cloud harness exist on the other. Both cloud runtimes share `.agents/setup`,
+one cloud harness exist on the other. Load the `arianjinx-mode` skill when
+this session has it. Both cloud runtimes share `.agents/setup`,
 `scripts/where`, `scripts/verify.sh`, `scripts/score`, and `bun run deploy`.
 
 - **Antigravity cloud agents**: each conversation runs in an isolated Linux VM.

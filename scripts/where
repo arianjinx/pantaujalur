@@ -2,47 +2,40 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-os=$(uname -s | tr '[:upper:]' '[:lower:]')
-arch=$(uname -m)
-cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo unknown)
-
-if [ -n "${ANTIGRAVITY_APP_DATA_DIR:-}" ] || [ -n "${JULES_SESSION_ID:-}" ]; then
-  runtime=antigravity-cloud
-  workflow="isolated Linux VM; subagents inherit this checkout (keep parallel writers on disjoint folders or git worktree add); commit as owner"
-elif [ "${AMP_ORB:-}" = 1 ] || [ -n "${AMP_HOME:-}" ] || [ -n "${AMP_THREAD_ID:-}" ]; then
-  runtime=amp-orb
-  workflow="Amp orb; use separate orbs or git worktrees per slice; secrets come from Amp personal secrets"
-elif [ "$os" = darwin ]; then
-  runtime=macos
-  workflow="local Mac; runs gate, bun run dev, bun run deploy, bun run relay:deploy, and live R5 flows when the city accepts this network"
+os=$(uname -s)
+if [ "$os" = Darwin ]; then
+  machine=mac
+  [ -z "${AMP_ORB_REPO:-}" ] || machine=mac-satellite
+  cpus=$(sysctl -n hw.ncpu)
+  memory="$(($(sysctl -n hw.memsize) / 1048576)) MB"
 else
-  runtime=linux-local
-  workflow="local Linux; runs gate, bun run dev, bun run deploy, bun run relay:deploy, and live R5 flows when the city accepts this network"
+  if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
+    machine=claude-cloud
+  elif [ "${AMP_ORB:-}" = 1 ]; then
+    machine=amp-orb
+  elif [ -e /etc/NIXOS ]; then
+    machine=laptop
+  elif [ -n "${ANTIGRAVITY_APP_DATA_DIR:-}" ] || [ -d /opt/antigravity ] || [ -d /home/antigravity ]; then
+    machine=antigravity
+  else
+    machine=linux
+  fi
+  cpus=$(nproc)
+  memory="$(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo) MB free"
 fi
 
-want_bun=$(sed -n 's/^[[:space:]]*"packageManager":[[:space:]]*"bun@\([^"]*\)".*/\1/p' package.json | head -n 1)
-have_bun=$(bun --version 2>/dev/null || echo missing)
-have_gitleaks=$(gitleaks version 2>/dev/null || echo missing)
-have_osv=$(osv-scanner --version 2>/dev/null | sed -n 's/^osv-scanner version: //p' | head -n 1)
-[ -n "$have_osv" ] || have_osv=missing
+xcode=no
+if [ "$os" = Darwin ] && xcodebuild -version >/dev/null 2>&1; then xcode=yes; fi
 
-have_chrome=missing
-if command -v google-chrome >/dev/null 2>&1; then
-  have_chrome=$(google-chrome --version 2>/dev/null | head -n 1)
-elif [ -x "${CHROME_EXECUTABLE:-}" ]; then
-  have_chrome=$("$CHROME_EXECUTABLE" --version 2>/dev/null | head -n 1)
-elif [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]; then
-  have_chrome=$("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version 2>/dev/null | head -n 1)
+env_state="no .env.example"
+if [ -f .env.example ]; then
+  missing=()
+  while IFS= read -r name; do
+    [ -n "${!name:-}" ] || grep -qsE "^$name=." .env || missing+=("$name")
+  done < <(sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' .env.example)
+  env_state=ready
+  [ "${#missing[@]}" -eq 0 ] || env_state="missing ${missing[*]}"
 fi
 
-flag() {
-  if [ -n "${!1:-}" ]; then echo set; else echo unset; fi
-}
-
-echo "runtime: $runtime"
-echo "os: $os $arch ($cores cores)"
-echo "bun: $have_bun (want ${want_bun:-unknown})"
-echo "chrome: $have_chrome"
-echo "tools: gitleaks=$have_gitleaks osv-scanner=$have_osv"
-echo "deploy_env: CLOUDFLARE_API_TOKEN=$(flag CLOUDFLARE_API_TOKEN) CLOUDFLARE_ACCOUNT_ID=$(flag CLOUDFLARE_ACCOUNT_ID)"
-echo "workflow: $workflow"
+printf 'machine: %s\nsystem: %s %s, %s CPUs, %s\nxcode: %s\nenv: %s\n' \
+  "$machine" "$os" "$(uname -m)" "$cpus" "$memory" "$xcode" "$env_state"
