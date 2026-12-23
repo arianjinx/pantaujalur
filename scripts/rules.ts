@@ -29,6 +29,7 @@ const ALLOWED_TESTS = new Set([
   "apps/app/src/flow/route-flow.test.ts",
   "apps/app/src/gmaps/gmaps-link.test.ts",
   "apps/app/src/places/places-store.test.ts",
+  "apps/app/src/recording/hls-recording.test.ts",
   "apps/app/src/server/cctv-session.test.ts",
   "apps/app/src/server/frame.test.ts",
 ]);
