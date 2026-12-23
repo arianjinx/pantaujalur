@@ -53,9 +53,23 @@ import { GetPointLabel } from "../queries/GetPointLabel";
 import { GetRoute } from "../queries/GetRoute";
 import { ResolveMapsLink } from "../queries/ResolveMapsLink";
 import { SearchPlaces } from "../queries/SearchPlaces";
+import {
+  type ActiveRecording,
+  EMPTY_RECORDING_STATE,
+  formatClipTime,
+  RecordingState,
+} from "../recording/hls-recording";
+import {
+  DismissRecordingNotice,
+  RecordingLayer,
+  StopAllRecordings,
+  StopRecording,
+  ToggleRecording,
+  watchRecordings,
+} from "../recording/RecordingService";
 import { DrawMap, MapReport } from "./DrawMap";
 import { BUFFER_OPTIONS_M, BufferM, formatKm } from "./format";
-import { BrandMark, CloseIcon } from "./icons";
+import { BrandMark, CloseIcon, FilmIcon, RecordIcon, StopIcon } from "./icons";
 import { type LinkStatus, PlaceInput } from "./PlaceInput";
 import {
   holdSnapshots,
@@ -66,12 +80,16 @@ import {
 
 const loadCameraWall = () => import("./CameraWall");
 const loadCameraPlayer = () => import("./CameraPlayer");
+const loadRecordingStudio = () => import("./RecordingStudio");
 
 const CameraWall = Component.lazy("CameraWall", () =>
   loadCameraWall().then((module) => module.CameraWall),
 );
 const CameraPlayer = Component.lazy("CameraPlayer", () =>
   loadCameraPlayer().then((module) => module.CameraPlayer),
+);
+const RecordingStudio = Component.lazy("RecordingStudio", () =>
+  loadRecordingStudio().then((module) => module.RecordingStudio),
 );
 
 const PlaceNameInput = Html.ref("PlaceNameInput", "input");
@@ -110,6 +128,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedCloseCameraWall: {},
   RequestedCloseCameraPlayer: {},
   ClickedRetryCameras: {},
+  ChangedRecordings: { recordings: RecordingState },
+  ClickedToggleRecordCamera: { camera: Camera },
+  ClickedStopRecording: { cameraId: Schema.String },
+  ClickedStopAllRecordings: {},
+  ClickedDismissRecordingNotice: {},
+  ClickedOpenRecordings: { clipId: Schema.NullOr(Schema.String) },
+  RequestedCloseRecordingStudio: {},
 });
 type AppMessage = typeof AppMessage.Type;
 
@@ -127,6 +152,9 @@ export const AppModel = Schema.Struct({
   ),
   unreadableLink: Schema.NullOr(PlaceField),
   fixture: Schema.NullOr(Schema.String),
+  recordings: RecordingState,
+  recordingsOpen: Schema.Boolean,
+  focusedClipId: Schema.NullOr(Schema.String),
 });
 type AppModel = typeof AppModel.Type;
 
@@ -505,12 +533,136 @@ function ManagePlaces(h: H, model: AppModel) {
     );
 }
 
+function RecordingsPanel(h: H, recordings: RecordingState) {
+  if (
+    recordings.active.length === 0 &&
+    recordings.clips.length === 0 &&
+    recordings.notice === null
+  )
+    return false;
+
+  return h.section
+    .attrs({
+      "aria-label": "Recordings",
+      "data-testid": "recordings-panel",
+    })
+    .class("space-y-2.5 rounded-md border border-slate-200 bg-slate-50/70 p-3")
+    .children(
+      recordings.notice !== null &&
+        h.div
+          .attr("role", "alert")
+          .class(
+            "flex items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-950",
+          )
+          .children(
+            h.p.class("min-w-0 flex-1").children(recordings.notice),
+            h.button
+              .attr("type", "button")
+              .class("btn shrink-0 px-2.5")
+              .on("click", Msg.ClickedDismissRecordingNotice())
+              .children("Dismiss"),
+          ),
+      recordings.active.length > 0 &&
+        h.div.class("space-y-2").children(
+          h.div.class("flex items-center justify-between gap-2").children(
+            h.div
+              .class("flex items-center gap-2")
+              .children(
+                h.span
+                  .attr("aria-hidden", "true")
+                  .class("h-2.5 w-2.5 animate-pulse rounded-full bg-red-600"),
+                h.h2
+                  .class(
+                    "text-xs font-bold tracking-wide text-red-700 uppercase",
+                  )
+                  .children(
+                    `Recording ${recordings.active.length} ${recordings.active.length === 1 ? "camera" : "cameras"}`,
+                  ),
+              ),
+            recordings.active.length >= 2 &&
+              h.button
+                .attrs({
+                  type: "button",
+                  "data-testid": "stop-all-recordings-btn",
+                })
+                .class(
+                  "inline-flex min-h-11 items-center justify-center gap-1 rounded-md bg-red-600 px-3 text-xs font-semibold text-white hover:bg-red-700",
+                )
+                .on("click", Msg.ClickedStopAllRecordings())
+                .children(StopIcon(h, "size-2.5"), "Stop all"),
+          ),
+          h.ul.class("space-y-1.5").children(
+            recordings.active.map((rec) =>
+              h.li
+                .key(rec.cameraId)
+                .class(
+                  "flex items-center justify-between gap-2 rounded-md border border-red-200 bg-white px-2.5 py-1",
+                )
+                .children(
+                  h.div
+                    .class("flex min-w-0 items-center gap-2")
+                    .children(
+                      h.span
+                        .attr("aria-hidden", "true")
+                        .class(
+                          "h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-600",
+                        ),
+                      h.div
+                        .class("min-w-0")
+                        .children(
+                          h.p
+                            .class(
+                              "truncate text-xs font-semibold text-slate-900",
+                            )
+                            .children(rec.cameraName),
+                          h.p
+                            .class("text-xs text-slate-600 tabular-nums")
+                            .children(formatClipTime(rec.durationS)),
+                        ),
+                    ),
+                  h.button
+                    .attrs({
+                      type: "button",
+                      "aria-label": `Stop recording ${rec.cameraName}`,
+                    })
+                    .class(
+                      "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-md bg-red-600 px-2.5 text-xs font-semibold text-white hover:bg-red-700",
+                    )
+                    .on(
+                      "click",
+                      Msg.ClickedStopRecording({ cameraId: rec.cameraId }),
+                    )
+                    .children(StopIcon(h, "size-2.5"), "Stop"),
+                ),
+            ),
+          ),
+        ),
+      h.button
+        .attrs({
+          type: "button",
+          "data-testid": "open-recordings-btn",
+        })
+        .class(
+          "inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100",
+        )
+        .on("click", Msg.ClickedOpenRecordings({ clipId: null }))
+        .children(
+          FilmIcon(h, "size-4"),
+          `Recordings (${recordings.clips.length})`,
+        ),
+    );
+}
+
 function CameraList(
   h: H,
   camerasOnRoute: readonly CameraOnRoute[],
   bufferM: BufferM,
   selectedCameraId: string | null,
+  activeRecordings: readonly ActiveRecording[],
 ) {
+  const activeByCamera = new Map(
+    activeRecordings.map((rec) => [rec.cameraId, rec]),
+  );
   return h.section
     .class("space-y-2")
     .attr("aria-label", "Cameras along the route")
@@ -547,46 +699,77 @@ function CameraList(
             )
             .attr("data-testid", "camera-list")
             .children(
-              camerasOnRoute.map(({ camera, alongM, offsetM }, index) =>
-                h.li.key(camera.id).children(
-                  h.button
-                    .attr("type", "button")
-                    .on("click", Msg.ClickedCamera({ camera }))
-                    .on(
-                      "pointerdown",
-                      (pointer) =>
-                        void import("../components/liveStart").then((module) =>
-                          module.prefetchLiveStart(camera.streamId, pointer),
-                        ),
-                    )
-                    .class(
-                      `flex w-full gap-3 px-3 py-2 text-left hover:bg-orange-50 ${
-                        camera.id === selectedCameraId ? "bg-orange-50" : ""
-                      }`,
-                    )
-                    .children(
-                      h.span
-                        .class(
-                          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-orange-500 text-[11px] font-bold text-white",
-                        )
-                        .children(String(index + 1)),
-                      h.span
-                        .class("min-w-0")
-                        .children(
-                          h.span
-                            .class(
-                              "block truncate text-sm font-medium text-slate-900",
-                            )
-                            .children(camera.name),
-                          h.span
-                            .class("block text-xs text-slate-500")
-                            .children(
-                              `${camera.district} · ${formatKm(alongM)} from start · ${Math.round(offsetM)} m off route`,
-                            ),
-                        ),
-                    ),
-                ),
-              ),
+              camerasOnRoute.map(({ camera, alongM, offsetM }, index) => {
+                const activeRec = activeByCamera.get(camera.id);
+                return h.li
+                  .key(camera.id)
+                  .class("flex items-stretch")
+                  .children(
+                    h.button
+                      .attr("type", "button")
+                      .on("click", Msg.ClickedCamera({ camera }))
+                      .on(
+                        "pointerdown",
+                        (pointer) =>
+                          void import("../components/liveStart").then(
+                            (module) =>
+                              module.prefetchLiveStart(
+                                camera.streamId,
+                                pointer,
+                              ),
+                          ),
+                      )
+                      .class(
+                        `flex min-w-0 flex-1 gap-3 px-3 py-2 text-left hover:bg-orange-50 ${
+                          camera.id === selectedCameraId ? "bg-orange-50" : ""
+                        }`,
+                      )
+                      .children(
+                        h.span
+                          .class(
+                            "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-orange-500 text-[11px] font-bold text-white",
+                          )
+                          .children(String(index + 1)),
+                        h.span
+                          .class("min-w-0")
+                          .children(
+                            h.span
+                              .class(
+                                "block truncate text-sm font-medium text-slate-900",
+                              )
+                              .children(camera.name),
+                            h.span
+                              .class("block text-xs text-slate-500")
+                              .children(
+                                `${camera.district} · ${formatKm(alongM)} from start · ${Math.round(offsetM)} m off route`,
+                              ),
+                          ),
+                      ),
+                    h.button
+                      .attrs({
+                        type: "button",
+                        "data-testid": "camera-record-btn",
+                        "aria-pressed": activeRec ? "true" : "false",
+                        "aria-label": activeRec
+                          ? `Stop recording ${camera.name}`
+                          : `Record ${camera.name}`,
+                      })
+                      .on("click", Msg.ClickedToggleRecordCamera({ camera }))
+                      .class(
+                        activeRec
+                          ? "mr-2 inline-flex min-h-11 min-w-11 shrink-0 self-center items-center justify-center gap-1 rounded-md bg-red-600 px-2.5 text-xs font-semibold text-white tabular-nums hover:bg-red-700"
+                          : "mr-2 inline-flex min-h-11 min-w-11 shrink-0 self-center items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50",
+                      )
+                      .children(
+                        activeRec
+                          ? StopIcon(h, "size-2.5")
+                          : RecordIcon(h, "size-2.5 text-red-600"),
+                        activeRec
+                          ? `Stop · ${formatClipTime(activeRec.durationS)}`
+                          : "Rec",
+                      ),
+                  );
+              }),
             ),
     );
 }
@@ -626,6 +809,9 @@ export const AppNoDeps = AppDef.make({
           : null,
       unreadableLink: null,
       fixture: fixture?.id ?? null,
+      recordings: EMPTY_RECORDING_STATE,
+      recordingsOpen: fixture?.openRecordings ?? false,
+      focusedClipId: null,
     }).run(...locating(locate), ...(shared ? [ForgetSharedLink.make({})] : []));
   },
   update: ($, message) => {
@@ -731,6 +917,19 @@ export const AppNoDeps = AppDef.make({
       RequestedCloseCameraWall: () => send({ type: "WALL_CLOSED" }),
       RequestedCloseCameraPlayer: () => send({ type: "PLAYER_CLOSED" }),
       ClickedRetryCameras: () => $.run(RetryCameras.make({})),
+      ChangedRecordings: ({ recordings }) => $.evolve({ recordings }),
+      ClickedToggleRecordCamera: ({ camera }) =>
+        $.run(ToggleRecording.make({ camera }).pipe(Command.asNoop)),
+      ClickedStopRecording: ({ cameraId }) =>
+        $.run(StopRecording.make({ cameraId }).pipe(Command.asNoop)),
+      ClickedStopAllRecordings: () =>
+        $.run(StopAllRecordings.make({}).pipe(Command.asNoop)),
+      ClickedDismissRecordingNotice: () =>
+        $.run(DismissRecordingNotice.make({}).pipe(Command.asNoop)),
+      ClickedOpenRecordings: ({ clipId }) =>
+        $.evolve({ recordingsOpen: true, focusedClipId: clipId }),
+      RequestedCloseRecordingStudio: () =>
+        $.evolve({ recordingsOpen: false, focusedClipId: null }),
     });
   },
   subscriptions: ({ model, queries }) => {
@@ -743,6 +942,7 @@ export const AppNoDeps = AppDef.make({
     );
     return [
       watchStoredPlaces,
+      watchRecordings((recordings) => Msg.ChangedRecordings({ recordings })),
       model.managing &&
         HtmlSubscription.onDocument("keydown", ({ key }) =>
           key === "Escape" ? Msg.PressedPlacesEscape() : undefined,
@@ -919,9 +1119,16 @@ export const AppNoDeps = AppDef.make({
                 .children(
                   `Watch all cameras on this route (${camerasOnRoute.length})`,
                 ),
+            RecordingsPanel(h, model.recordings),
             route &&
               cameras &&
-              CameraList(h, camerasOnRoute, bufferM, selected?.id ?? null),
+              CameraList(
+                h,
+                camerasOnRoute,
+                bufferM,
+                selected?.id ?? null,
+                model.recordings.active,
+              ),
             route &&
               !cameras &&
               !AsyncResult.isFailure(camerasResult) &&
@@ -962,11 +1169,17 @@ export const AppNoDeps = AppDef.make({
               origin,
               destination,
               route,
-              interactive: flow.viewer._tag === "Wall",
+              interactive: flow.viewer._tag === "Wall" && !model.recordingsOpen,
+              activeRecordings: model.recordings.active,
+              clipCount: model.recordings.clips.length,
             },
             onEmit: {
               RequestedLive: ({ camera }) =>
                 Msg.RequestedLiveCameraWall({ camera }),
+              RequestedToggleRecord: ({ camera }) =>
+                Msg.ClickedToggleRecordCamera({ camera }),
+              RequestedOpenRecordings: () =>
+                Msg.ClickedOpenRecordings({ clipId: null }),
               RequestedClose: () => Msg.RequestedCloseCameraWall(),
             },
             fallback: () => h.span.attr("hidden", ""),
@@ -974,8 +1187,29 @@ export const AppNoDeps = AppDef.make({
         selected &&
           CameraPlayer(h, {
             key: selected.id,
-            props: { camera: selected },
-            onEmit: { RequestedClose: () => Msg.RequestedCloseCameraPlayer() },
+            props: {
+              camera: selected,
+              activeRecording:
+                model.recordings.active.find(
+                  (rec) => rec.cameraId === selected.id,
+                ) ?? null,
+            },
+            onEmit: {
+              RequestedToggleRecord: ({ camera }) =>
+                Msg.ClickedToggleRecordCamera({ camera }),
+              RequestedClose: () => Msg.RequestedCloseCameraPlayer(),
+            },
+            fallback: () => h.span.attr("hidden", ""),
+          }),
+        model.recordingsOpen &&
+          RecordingStudio(h, {
+            props: {
+              recordings: model.recordings,
+              initialClipId: model.focusedClipId,
+            },
+            onEmit: {
+              RequestedClose: () => Msg.RequestedCloseRecordingStudio(),
+            },
             fallback: () => h.span.attr("hidden", ""),
           }),
       );
@@ -1016,5 +1250,11 @@ export const QueryLayer = Layer.mergeAll(
 );
 
 export const App = AppNoDeps.pipe(
-  Component.provide(Layer.mergeAll(QueryLayer, SnapshotLayer)),
+  Component.provide(
+    Layer.mergeAll(
+      QueryLayer,
+      SnapshotLayer,
+      fixture?.recordings ?? RecordingLayer,
+    ),
+  ),
 );

@@ -19,6 +19,8 @@ import {
 import { loadHls } from "../components/loadHls";
 import { streamLoaders } from "../components/streamLoaders";
 import { Camera } from "../domain/types";
+import { ActiveRecording, formatClipTime } from "../recording/hls-recording";
+import { RecordIcon, StopIcon } from "./icons";
 
 export const StreamStatus = Schema.Literals([
   "loading",
@@ -147,12 +149,14 @@ export const PlayStream = Mount.makeStream(
 
 export const CameraPlayerMessage = UiSchema.TaggedEnum({
   ChangedStreamStatus: { status: StreamStatus },
+  ClickedRecord: {},
   ClickedClose: {},
   ClickedBackdrop: {},
   PressedEscape: {},
 });
 
 export const CameraPlayerEvents = UiSchema.TaggedEnum({
+  RequestedToggleRecord: { camera: Camera },
   RequestedClose: {},
 });
 
@@ -161,7 +165,10 @@ const Events = CameraPlayerEvents;
 
 export const CameraPlayer = Html.component({
   name: "CameraPlayer",
-  props: Schema.Struct({ camera: Camera }),
+  props: Schema.Struct({
+    camera: Camera,
+    activeRecording: Schema.NullOr(ActiveRecording),
+  }),
   model: Schema.Struct({ status: StreamStatus }),
   message: CameraPlayerMessage,
   events: CameraPlayerEvents,
@@ -169,6 +176,8 @@ export const CameraPlayer = Html.component({
   init: () => ({ status: "loading" as const }),
   update: {
     ChangedStreamStatus: ($, { status }) => $.evolve({ status }),
+    ClickedRecord: ($) =>
+      $.emit(Events.RequestedToggleRecord({ camera: $.props.camera })),
     ClickedClose: ($) => $.emit(Events.RequestedClose()),
     ClickedBackdrop: ($) => $.emit(Events.RequestedClose()),
     PressedEscape: ($) => $.emit(Events.RequestedClose()),
@@ -179,7 +188,7 @@ export const CameraPlayer = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { camera } = h.props;
+    const { camera, activeRecording } = h.props;
     return h.div
       .class(
         "fixed inset-0 z-[2000] flex items-center justify-center bg-black/60 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]",
@@ -210,11 +219,36 @@ export const CameraPlayer = Html.component({
                       .class("truncate text-xs text-slate-500")
                       .children(`${camera.district} · ${camera.address}`),
                   ),
-                h.button
-                  .attr("type", "button")
-                  .class("btn")
-                  .on("click", Msg.ClickedClose())
-                  .children("Close"),
+                h.div.class("flex shrink-0 items-center gap-2").children(
+                  h.button
+                    .attrs({
+                      type: "button",
+                      "data-testid": "player-record-btn",
+                      "aria-pressed": activeRecording ? "true" : "false",
+                      "aria-label": activeRecording
+                        ? `Stop recording ${camera.name}`
+                        : `Record ${camera.name}`,
+                    })
+                    .class(
+                      activeRecording
+                        ? "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white tabular-nums hover:bg-red-700"
+                        : "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50",
+                    )
+                    .on("click", Msg.ClickedRecord())
+                    .children(
+                      activeRecording
+                        ? StopIcon(h, "size-3")
+                        : RecordIcon(h, "size-3 text-red-600"),
+                      activeRecording
+                        ? `Stop · ${formatClipTime(activeRecording.durationS)}`
+                        : "Record",
+                    ),
+                  h.button
+                    .attr("type", "button")
+                    .class("btn")
+                    .on("click", Msg.ClickedClose())
+                    .children("Close"),
+                ),
               ),
             h.div.class("relative aspect-video bg-black").children(
               h.video

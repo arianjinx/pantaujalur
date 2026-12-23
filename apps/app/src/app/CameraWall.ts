@@ -5,8 +5,9 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { capturePriority, isStale } from "../components/snapshotQueue";
 import { Camera, CameraOnRoute, Place, Route } from "../domain/types";
+import { ActiveRecording, formatClipTime } from "../recording/hls-recording";
 import { formatKm, kmNumber } from "./format";
-import { PlayIcon } from "./icons";
+import { FilmIcon, PlayIcon, RecordIcon, StopIcon } from "./icons";
 import {
   PrioritizeSnapshots,
   RefreshAllSnapshots,
@@ -178,6 +179,8 @@ export const CameraWallProps = Schema.Struct({
   destination: Place,
   route: Route,
   interactive: Schema.Boolean,
+  activeRecordings: Schema.Array(ActiveRecording),
+  clipCount: Schema.Number,
 });
 type CameraWallProps = typeof CameraWallProps.Type;
 
@@ -206,10 +209,14 @@ export const CameraWallMessage = UiSchema.TaggedEnum({
   ClickedClose: {},
   ClickedTile: { id: Schema.String },
   ClickedLive: { camera: Camera },
+  ClickedRecord: { camera: Camera },
+  ClickedOpenRecordings: {},
 });
 
 export const CameraWallEvents = UiSchema.TaggedEnum({
   RequestedLive: { camera: Camera },
+  RequestedToggleRecord: { camera: Camera },
+  RequestedOpenRecordings: {},
   RequestedClose: {},
 });
 
@@ -323,7 +330,13 @@ function goToPage(
   return target === activePage ? null : target * pageSize;
 }
 
-function Tile(h: H, entry: WallEntry, snapshot: TileSnapshot, now: number) {
+function Tile(
+  h: H,
+  entry: WallEntry,
+  snapshot: TileSnapshot,
+  now: number,
+  activeRec: ActiveRecording | undefined,
+) {
   const { camera, alongM, order } = entry;
   const frame = snapshot.frame;
   const badge =
@@ -348,7 +361,9 @@ function Tile(h: H, entry: WallEntry, snapshot: TileSnapshot, now: number) {
         : undefined,
     })
     .class(
-      "relative aspect-video overflow-hidden rounded-md bg-slate-900 ring-1 ring-white/10 focus-within:ring-2 focus-within:ring-orange-400 hover:ring-2 hover:ring-orange-400",
+      `relative aspect-video overflow-hidden rounded-md bg-slate-900 ${
+        activeRec ? "ring-2 ring-red-500" : "ring-1 ring-white/10"
+      } focus-within:ring-2 focus-within:ring-orange-400 hover:ring-2 hover:ring-orange-400`,
     )
     .children(
       h.button
@@ -400,20 +415,30 @@ function Tile(h: H, entry: WallEntry, snapshot: TileSnapshot, now: number) {
           "pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 bg-gradient-to-b from-black/70 to-transparent p-2",
         )
         .children(
-          h.span
-            .class("flex items-center gap-1.5")
-            .children(
+          h.span.class("flex flex-wrap items-center gap-1.5").children(
+            h.span
+              .class(
+                "flex h-6 min-w-6 items-center justify-center rounded-full bg-orange-500 px-1 text-xs font-bold text-white",
+              )
+              .children(String(order)),
+            h.span
+              .class(
+                "rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums",
+              )
+              .children(`km ${kmNumber(alongM)}`),
+            activeRec &&
               h.span
+                .attr("data-testid", "wall-tile-rec")
                 .class(
-                  "flex h-6 min-w-6 items-center justify-center rounded-full bg-orange-500 px-1 text-xs font-bold text-white",
+                  "inline-flex items-center gap-1 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white uppercase tabular-nums",
                 )
-                .children(String(order)),
-              h.span
-                .class(
-                  "rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums",
-                )
-                .children(`km ${kmNumber(alongM)}`),
-            ),
+                .children(
+                  h.span
+                    .attr("aria-hidden", "true")
+                    .class("h-1.5 w-1.5 animate-pulse rounded-full bg-white"),
+                  `REC ${formatClipTime(activeRec.durationS)}`,
+                ),
+          ),
           h.span
             .class("flex items-center gap-1.5")
             .children(
@@ -447,23 +472,46 @@ function Tile(h: H, entry: WallEntry, snapshot: TileSnapshot, now: number) {
                 .class("block truncate text-[11px] text-slate-300")
                 .children(camera.district),
             ),
-          h.button
-            .attrs({
-              type: "button",
-              "aria-label": `Watch camera ${order} live: ${camera.name}`,
-            })
-            .class(
-              "pointer-events-auto inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded bg-red-600 px-2 py-1 text-[11px] font-bold tracking-wide text-white uppercase hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none",
-            )
-            .on("click", Msg.ClickedLive({ camera }))
-            .on(
-              "pointerdown",
-              (pointer) =>
-                void import("../components/liveStart").then((module) =>
-                  module.prefetchLiveStart(camera.streamId, pointer),
-                ),
-            )
-            .children(PlayIcon(h, "size-2.5"), "Live"),
+          h.span.class("flex shrink-0 items-center gap-1.5").children(
+            h.button
+              .attrs({
+                type: "button",
+                "data-testid": "wall-record-btn",
+                "aria-pressed": activeRec ? "true" : "false",
+                "aria-label": activeRec
+                  ? `Stop recording camera ${order}: ${camera.name}`
+                  : `Record camera ${order}: ${camera.name}`,
+              })
+              .class(
+                activeRec
+                  ? "pointer-events-auto inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-bold tracking-wide text-red-700 uppercase shadow hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+                  : "pointer-events-auto inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded bg-slate-900/85 px-2 py-1 text-[11px] font-bold tracking-wide text-white uppercase ring-1 ring-white/25 hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none",
+              )
+              .on("click", Msg.ClickedRecord({ camera }))
+              .children(
+                activeRec
+                  ? StopIcon(h, "size-2.5 text-red-600")
+                  : RecordIcon(h, "size-2.5 text-red-400"),
+                activeRec ? "Stop" : "Rec",
+              ),
+            h.button
+              .attrs({
+                type: "button",
+                "aria-label": `Watch camera ${order} live: ${camera.name}`,
+              })
+              .class(
+                "pointer-events-auto inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded bg-red-600 px-2 py-1 text-[11px] font-bold tracking-wide text-white uppercase hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none",
+              )
+              .on("click", Msg.ClickedLive({ camera }))
+              .on(
+                "pointerdown",
+                (pointer) =>
+                  void import("../components/liveStart").then((module) =>
+                    module.prefetchLiveStart(camera.streamId, pointer),
+                  ),
+              )
+              .children(PlayIcon(h, "size-2.5"), "Live"),
+          ),
         ),
     );
 }
@@ -583,6 +631,9 @@ export const CameraWallNoDeps = CameraWallDef.make({
       ).run(RefreshSnapshot.make({ id }).pipe(Command.asNoop));
     },
     ClickedLive: ($, { camera }) => $.emit(Events.RequestedLive({ camera })),
+    ClickedRecord: ($, { camera }) =>
+      $.emit(Events.RequestedToggleRecord({ camera })),
+    ClickedOpenRecordings: ($) => $.emit(Events.RequestedOpenRecordings()),
   },
   subscriptions: ({ props }) => [
     watchSnapshots(
@@ -610,7 +661,17 @@ export const CameraWallNoDeps = CameraWallDef.make({
       ),
   ],
   view: (h, model) => {
-    const { camerasOnRoute, origin, destination, route } = h.props;
+    const {
+      camerasOnRoute,
+      origin,
+      destination,
+      route,
+      activeRecordings,
+      clipCount,
+    } = h.props;
+    const activeByCamera = new Map(
+      activeRecordings.map((rec) => [rec.cameraId, rec]),
+    );
     const { cols, rows, pageSize, pageCount, activePage } = paging(
       h.props,
       model,
@@ -667,6 +728,30 @@ export const CameraWallNoDeps = CameraWallDef.make({
                 .attr("data-testid", "wall-page-indicator")
                 .children(pageIndicator(first, last, camerasOnRoute.length)),
             h.div.class("flex flex-wrap items-center gap-1").children(
+              (activeRecordings.length > 0 || clipCount > 0) &&
+                h.button
+                  .attrs({
+                    type: "button",
+                    "data-testid": "wall-recordings-btn",
+                  })
+                  .class(
+                    "wall-btn mr-1 inline-flex items-center gap-1.5 px-3 tabular-nums",
+                  )
+                  .on("click", Msg.ClickedOpenRecordings())
+                  .children(
+                    activeRecordings.length > 0
+                      ? h.span
+                          .attr("aria-hidden", "true")
+                          .class(
+                            "h-2 w-2 animate-pulse rounded-full bg-red-500",
+                          )
+                      : FilmIcon(h, "size-3.5"),
+                    activeRecordings.length > 0
+                      ? clipCount > 0
+                        ? `REC ${activeRecordings.length} · Recordings (${clipCount})`
+                        : `REC ${activeRecordings.length} · Recordings`
+                      : `Recordings (${clipCount})`,
+                  ),
               h.button
                 .attr("type", "button")
                 .class("wall-btn mr-1 px-3")
@@ -738,6 +823,7 @@ export const CameraWallNoDeps = CameraWallDef.make({
                           entry,
                           model.snapshots[entry.camera.id] ?? PENDING,
                           model.now,
+                          activeByCamera.get(entry.camera.id),
                         ),
                       ),
                       Array.from(

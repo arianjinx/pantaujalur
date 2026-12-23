@@ -60,11 +60,56 @@ export const RecentIcon = <M>(h: Html.H<M>, className = "size-4") =>
     { tag: "path", d: "M12 7.5V12l3 2" },
   ]);
 
+const SOLID = { fill: "currentColor" };
+
 export const PlayIcon = <M>(h: Html.H<M>, className = "size-3") =>
   draw(h, className, [{ tag: "polygon", points: "7 4.5 19.5 12 7 19.5" }], {
     ...STROKE,
     fill: "currentColor",
   });
+
+export const RecordIcon = <M>(h: Html.H<M>, className = "size-3") =>
+  draw(
+    h,
+    className,
+    [{ tag: "path", d: "M12 12m-6 0a6 6 0 1 0 12 0a6 6 0 1 0 -12 0" }],
+    SOLID,
+  );
+
+export const StopIcon = <M>(h: Html.H<M>, className = "size-3") =>
+  draw(h, className, [{ tag: "path", d: "M7 7h10v10H7z" }], SOLID);
+
+export const PauseIcon = <M>(h: Html.H<M>, className = "size-3.5") =>
+  draw(
+    h,
+    className,
+    [{ tag: "path", d: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" }],
+    SOLID,
+  );
+
+export const TrashIcon = <M>(h: Html.H<M>, className = "size-4") =>
+  draw(h, className, [
+    { tag: "path", d: "M3 6h18" },
+    { tag: "path", d: "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" },
+    { tag: "path", d: "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" },
+    { tag: "path", d: "M10 11v6M14 11v6" },
+  ]);
+
+export const DownloadIcon = <M>(h: Html.H<M>, className = "size-4") =>
+  draw(h, className, [
+    { tag: "path", d: "M12 3v12" },
+    { tag: "path", d: "M7 10l5 5 5-5" },
+    { tag: "path", d: "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" },
+  ]);
+
+export const FilmIcon = <M>(h: Html.H<M>, className = "size-4") =>
+  draw(h, className, [
+    {
+      tag: "path",
+      d: "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z",
+    },
+    { tag: "path", d: "M7 5v14M17 5v14M3 9h4M17 9h4M3 15h4M17 15h4" },
+  ]);
 
 export const BrandMark = <M>(h: Html.H<M>, className = "size-8") =>
   h.img
