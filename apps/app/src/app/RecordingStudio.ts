@@ -3,12 +3,10 @@ import * as Queue from "effect/Queue";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
-import { loadHls } from "../components/loadHls";
 import {
   type ActiveRecording,
   clampTrimRange,
   clipDownloadName,
-  concatSegments,
   formatByteSize,
   formatClipTime,
   formatPreciseTime,
@@ -17,10 +15,6 @@ import {
   RecordingState,
 } from "../recording/hls-recording";
 import {
-  createLocalVodLoaders,
-  LOCAL_VOD_URL,
-} from "../recording/localVodLoader";
-import {
   DeleteRecording,
   DismissRecordingNotice,
   RecordingService,
@@ -28,6 +22,7 @@ import {
   StopRecording,
   TrimRecording,
 } from "../recording/RecordingService";
+import { remuxSegmentsToMp4 } from "../recording/ts-to-mp4";
 import {
   CloseIcon,
   DownloadIcon,
@@ -72,8 +67,13 @@ class DownloadRecording extends Command.Service<DownloadRecording>()(
         Effect.sync(() => {
           const clip = recordings.getClip(id);
           if (!clip || clip.segments.length === 0) return;
-          const blob = concatSegments(clip.segments);
-          const url = URL.createObjectURL(blob);
+          const remuxed = remuxSegmentsToMp4(
+            clip.segments,
+            clip.trimStartS,
+            clip.trimEndS,
+          );
+          if (!remuxed) return;
+          const url = URL.createObjectURL(remuxed.blob);
           const link = document.createElement("a");
           link.href = url;
           link.download = clipDownloadName(clip);
@@ -105,37 +105,41 @@ const PlayRecordedClip = Mount.makeStream(
         const clip = recordings.getClip(initialArgs.clipId);
         if (!clip || clip.segments.length === 0)
           return Stream.succeed<PlaybackEvent>({ kind: "error" });
+        const remuxed = remuxSegmentsToMp4(
+          clip.segments,
+          clip.trimStartS,
+          clip.trimEndS,
+        );
+        if (!remuxed) return Stream.succeed<PlaybackEvent>({ kind: "error" });
 
         return Stream.callback<PlaybackEvent>((queue) =>
           Effect.gen(function* () {
             const report = (event: PlaybackEvent) =>
               Queue.offerUnsafe(queue, event);
-            const baseOffset = clip.trimStartS;
-            const clipDurationS = Math.max(0, clip.trimEndS - clip.trimStartS);
-            let windowStart = baseOffset + initialArgs.trimStartS;
-            let windowEnd = baseOffset + initialArgs.trimEndS;
+            const clipDurationS = Math.max(
+              0,
+              remuxed.durationS || clip.trimEndS - clip.trimStartS,
+            );
+            let windowStart = initialArgs.trimStartS;
+            let windowEnd = initialArgs.trimEndS;
             let lastSeekNonce = initialArgs.seekNonce;
             let lastPlayNonce = initialArgs.playNonce;
             let pendingSeek: number | null = null;
             let initialSeekDone = false;
-            let closed = false;
-            let destroyHls = () => {};
+            const objectUrl = URL.createObjectURL(remuxed.blob);
 
-            const relativeOf = (absoluteS: number) =>
-              Math.max(0, Math.min(clipDurationS, absoluteS - baseOffset));
+            const clampedOf = (timeS: number) =>
+              Math.max(0, Math.min(clipDurationS, timeS));
 
-            const applySeek = (absoluteS: number) => {
-              const clamped = Math.max(
-                baseOffset,
-                Math.min(clip.trimEndS, absoluteS),
-              );
+            const applySeek = (timeS: number) => {
+              const clamped = clampedOf(timeS);
               if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
                 video.currentTime = clamped;
                 pendingSeek = null;
               } else {
                 pendingSeek = clamped;
               }
-              report({ kind: "time", timeS: relativeOf(clamped) });
+              report({ kind: "time", timeS: clamped });
             };
 
             const onReady = () => {
@@ -147,7 +151,7 @@ const PlayRecordedClip = Mount.makeStream(
                   video.currentTime = startTarget;
               }
               report({ kind: "ready" });
-              report({ kind: "time", timeS: relativeOf(video.currentTime) });
+              report({ kind: "time", timeS: clampedOf(video.currentTime) });
             };
 
             const onTimeUpdate = () => {
@@ -155,7 +159,7 @@ const PlayRecordedClip = Mount.makeStream(
                 if (!video.paused) {
                   video.pause();
                   video.currentTime = windowEnd;
-                  report({ kind: "time", timeS: relativeOf(windowEnd) });
+                  report({ kind: "time", timeS: clampedOf(windowEnd) });
                   report({ kind: "paused" });
                   return;
                 }
@@ -166,21 +170,19 @@ const PlayRecordedClip = Mount.makeStream(
                 video.readyState >= HTMLMediaElement.HAVE_METADATA
               )
                 video.currentTime = windowStart;
-              report({ kind: "time", timeS: relativeOf(video.currentTime) });
+              report({ kind: "time", timeS: clampedOf(video.currentTime) });
             };
 
             const onPlaying = () => report({ kind: "playing" });
             const onPause = () => report({ kind: "paused" });
             const onEnded = () => {
               report({ kind: "paused" });
-              report({ kind: "time", timeS: relativeOf(windowEnd) });
+              report({ kind: "time", timeS: clampedOf(windowEnd) });
             };
             const onError = () => report({ kind: "error" });
 
             yield* Effect.addFinalizer(() =>
               Effect.sync(() => {
-                closed = true;
-                destroyHls();
                 video.removeEventListener("loadedmetadata", onReady);
                 video.removeEventListener("canplay", onReady);
                 video.removeEventListener("timeupdate", onTimeUpdate);
@@ -192,6 +194,7 @@ const PlayRecordedClip = Mount.makeStream(
                 video.pause();
                 video.removeAttribute("src");
                 video.load();
+                URL.revokeObjectURL(objectUrl);
               }),
             );
 
@@ -207,11 +210,11 @@ const PlayRecordedClip = Mount.makeStream(
 
             yield* Stream.runForEach(changes, (next) =>
               Effect.sync(() => {
-                windowStart = baseOffset + next.trimStartS;
-                windowEnd = baseOffset + next.trimEndS;
+                windowStart = next.trimStartS;
+                windowEnd = next.trimEndS;
                 if (next.seekNonce !== lastSeekNonce) {
                   lastSeekNonce = next.seekNonce;
-                  applySeek(baseOffset + next.seekTimeS);
+                  applySeek(next.seekTimeS);
                 }
                 if (next.playNonce !== lastPlayNonce) {
                   lastPlayNonce = next.playNonce;
@@ -231,30 +234,8 @@ const PlayRecordedClip = Mount.makeStream(
               }),
             ).pipe(Effect.forkScoped);
 
-            const Hls = yield* Effect.promise(loadHls);
-            if (closed) return;
-            if (!Hls.isSupported()) {
-              report({ kind: "error" });
-              return;
-            }
-            const hls = new Hls({
-              startPosition: windowStart,
-              ...createLocalVodLoaders(clip.segments),
-            });
-            destroyHls = () => {
-              hls.destroy();
-              destroyHls = () => {};
-            };
-            hls.on(Hls.Events.MANIFEST_PARSED, () => {
-              report({ kind: "ready" });
-            });
-            hls.on(Hls.Events.ERROR, (_event, data) => {
-              if (!data.fatal) return;
-              report({ kind: "error" });
-              destroyHls();
-            });
-            hls.attachMedia(video);
-            hls.loadSource(LOCAL_VOD_URL);
+            video.src = objectUrl;
+            video.load();
           }),
         );
       }),
@@ -783,13 +764,13 @@ function ClipEditorPane(
               .attrs({
                 type: "button",
                 "data-testid": "download-clip-btn",
-                "aria-label": `Download ${clip.cameraName} as .ts`,
+                "aria-label": `Download ${clip.cameraName} as MP4`,
               })
               .class(
                 "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100",
               )
               .on("click", Msg.ClickedDownload({ id: clip.id }))
-              .children(DownloadIcon(h, "size-4"), "Download .ts"),
+              .children(DownloadIcon(h, "size-4"), "Download .mp4"),
             confirmingDelete
               ? h.div.class("flex items-center gap-1.5").children(
                   h.button

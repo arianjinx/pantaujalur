@@ -260,41 +260,6 @@ export function applyTrimToSegments(
   return { segments: kept, trimStartS, trimEndS };
 }
 
-export function buildVodPlaylist(
-  segments: readonly Pick<RecordedSegment, "durationS" | "discontinuity">[],
-): string {
-  let maxDuration = 0;
-  for (const segment of segments) {
-    const duration = positiveFinite(segment.durationS);
-    if (duration > maxDuration) maxDuration = duration;
-  }
-  const targetDuration = Math.max(1, Math.ceil(maxDuration));
-  const lines = [
-    "#EXTM3U",
-    "#EXT-X-VERSION:3",
-    `#EXT-X-TARGETDURATION:${targetDuration}`,
-    "#EXT-X-MEDIA-SEQUENCE:0",
-    "#EXT-X-PLAYLIST-TYPE:VOD",
-  ];
-  for (let index = 0; index < segments.length; index++) {
-    const segment = segments[index];
-    if (segment.discontinuity && index > 0) lines.push("#EXT-X-DISCONTINUITY");
-    lines.push(`#EXTINF:${positiveFinite(segment.durationS).toFixed(6)},`);
-    lines.push(`seg-${index}.ts`);
-  }
-  lines.push("#EXT-X-ENDLIST", "");
-  return lines.join("\n");
-}
-
-export function concatSegments(
-  segments: readonly Pick<RecordedSegment, "bytes">[],
-): Blob {
-  return new Blob(
-    segments.map((segment) => new Uint8Array(segment.bytes)),
-    { type: "video/mp2t" },
-  );
-}
-
 export function summarizeClip(
   clip: RecordingClip,
   posterUrl: string | null,
@@ -364,5 +329,5 @@ export function clipDownloadName(
     pad2(date.getMinutes()),
     pad2(date.getSeconds()),
   ].join("");
-  return `pantaujalur-${slug}-${stamp}.ts`;
+  return `pantaujalur-${slug}-${stamp}.mp4`;
 }

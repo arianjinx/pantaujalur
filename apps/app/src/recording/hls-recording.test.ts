@@ -3,23 +3,14 @@ import { join } from "node:path";
 
 import { Effect, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import type {
-  FragmentLoaderContext,
-  HlsConfig,
-  LoaderCallbacks,
-  LoaderConfiguration,
-  PlaylistLoaderContext,
-} from "hls.js";
 
 import type { Camera } from "#/domain/types";
 
 import {
   applyTrimToSegments,
-  buildVodPlaylist,
   byteLengthOf,
   clampTrimRange,
   clipDownloadName,
-  concatSegments,
   formatByteSize,
   formatClipTime,
   formatPreciseTime,
@@ -32,7 +23,6 @@ import {
   selectNewSegments,
   summarizeClip,
 } from "./hls-recording";
-import { createLocalVodLoaders, LOCAL_VOD_URL } from "./localVodLoader";
 import {
   deleteClip as deleteStoredClip,
   loadAllClips,
@@ -50,6 +40,7 @@ import {
   ToggleRecording,
   TrimRecording,
 } from "./RecordingService";
+import { parseSpsDimensions, remuxSegmentsToMp4 } from "./ts-to-mp4";
 
 const TESTDATA = join(import.meta.dir, "../../../../testdata");
 const BASE_URL = "http://localhost:1337/api/stream/42.m3u8";
@@ -170,71 +161,7 @@ describe("parsePlaylist and selectNewSegments", () => {
   });
 });
 
-describe("buildVodPlaylist, concatSegments, and formatting", () => {
-  test("builds valid VOD playlists with and without discontinuity tags", () => {
-    const plain = buildVodPlaylist([
-      { durationS: 2 },
-      { durationS: 2.4 },
-      { durationS: 1.5 },
-    ]);
-    expect(plain).toBe(
-      [
-        "#EXTM3U",
-        "#EXT-X-VERSION:3",
-        "#EXT-X-TARGETDURATION:3",
-        "#EXT-X-MEDIA-SEQUENCE:0",
-        "#EXT-X-PLAYLIST-TYPE:VOD",
-        "#EXTINF:2.000000,",
-        "seg-0.ts",
-        "#EXTINF:2.400000,",
-        "seg-1.ts",
-        "#EXTINF:1.500000,",
-        "seg-2.ts",
-        "#EXT-X-ENDLIST",
-        "",
-      ].join("\n"),
-    );
-
-    const discontinuous = buildVodPlaylist([
-      { durationS: 2, discontinuity: true },
-      { durationS: 2, discontinuity: true },
-      { durationS: 2 },
-    ]);
-    expect(discontinuous).toBe(
-      [
-        "#EXTM3U",
-        "#EXT-X-VERSION:3",
-        "#EXT-X-TARGETDURATION:2",
-        "#EXT-X-MEDIA-SEQUENCE:0",
-        "#EXT-X-PLAYLIST-TYPE:VOD",
-        "#EXTINF:2.000000,",
-        "seg-0.ts",
-        "#EXT-X-DISCONTINUITY",
-        "#EXTINF:2.000000,",
-        "seg-1.ts",
-        "#EXTINF:2.000000,",
-        "seg-2.ts",
-        "#EXT-X-ENDLIST",
-        "",
-      ].join("\n"),
-    );
-  });
-
-  test("concatSegments preserves exact recorded segment bytes in order", async () => {
-    const baseline = await readFixture("segment-baseline-head.bin");
-    const main = await readFixture("segment-main-head.bin");
-    const segments: RecordedSegment[] = [
-      { uri: "seg-0.ts", durationS: 2, bytes: baseline },
-      { uri: "seg-1.ts", durationS: 2, bytes: main },
-    ];
-    const blob = concatSegments(segments);
-    expect(blob.type).toBe("video/mp2t");
-    expect(blob.size).toBe(baseline.byteLength + main.byteLength);
-    const merged = new Uint8Array(await blob.arrayBuffer());
-    expect(merged.subarray(0, baseline.byteLength)).toEqual(baseline);
-    expect(merged.subarray(baseline.byteLength)).toEqual(main);
-  });
-
+describe("clip formatting and summaries", () => {
   test("formats clip times, byte sizes, summaries, and safe download filenames", async () => {
     const bytes = await readFixture("segment-baseline-head.bin");
     expect(formatClipTime(0)).toBe("0:00");
@@ -253,7 +180,7 @@ describe("buildVodPlaylist, concatSegments, and formatting", () => {
     const startedAt = new Date(2026, 11, 23, 10, 15, 30).getTime();
     expect(
       clipDownloadName({ cameraName: "Alun-Alun Malang!", startedAt }),
-    ).toBe("pantaujalur-alun-alun-malang-20261223-101530.ts");
+    ).toBe("pantaujalur-alun-alun-malang-20261223-101530.mp4");
 
     const clip: RecordingClip = {
       id: "clip-1",
@@ -411,91 +338,7 @@ describe("clampTrimRange and applyTrimToSegments properties", () => {
   });
 });
 
-describe("createLocalVodLoaders and recording-store", () => {
-  test("serves VOD playlist and copies segment buffers without detaching originals", async () => {
-    const baseline = await readFixture("segment-baseline-head.bin");
-    const main = await readFixture("segment-main-head.bin");
-    const segments: RecordedSegment[] = [
-      { uri: "a.ts", durationS: 2, bytes: baseline },
-      { uri: "b.ts", durationS: 2.5, bytes: main, discontinuity: true },
-    ];
-    const { pLoader: PlaylistLoader, fLoader: FragmentLoader } =
-      createLocalVodLoaders(segments);
-
-    const playlistData = await new Promise<string>((resolve, reject) => {
-      const loader = new PlaylistLoader({} as HlsConfig);
-      const callbacks: LoaderCallbacks<PlaylistLoaderContext> = {
-        onSuccess: (response) => resolve(String(response.data)),
-        onError: (err) => reject(new Error(err.text)),
-        onTimeout: () => reject(new Error("timeout")),
-      };
-      loader.load(
-        { url: LOCAL_VOD_URL } as PlaylistLoaderContext,
-        {} as LoaderConfiguration,
-        callbacks,
-      );
-    });
-    expect(playlistData).toBe(buildVodPlaylist(segments));
-
-    const fragmentBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-      const loader = new FragmentLoader({} as HlsConfig);
-      const callbacks: LoaderCallbacks<FragmentLoaderContext> = {
-        onSuccess: (response) => resolve(response.data as ArrayBuffer),
-        onError: (err) => reject(new Error(err.text)),
-        onTimeout: () => reject(new Error("timeout")),
-      };
-      loader.load(
-        {
-          url: "https://recording.local/clip/seg-1.ts",
-        } as FragmentLoaderContext,
-        {} as LoaderConfiguration,
-        callbacks,
-      );
-    });
-    expect(new Uint8Array(fragmentBuffer)).toEqual(main);
-    expect(fragmentBuffer).not.toBe(main.buffer);
-
-    const missingCode = await new Promise<number>((resolve, reject) => {
-      const loader = new FragmentLoader({} as HlsConfig);
-      const callbacks: LoaderCallbacks<FragmentLoaderContext> = {
-        onSuccess: () => reject(new Error("expected error")),
-        onError: (err) => resolve(err.code),
-        onTimeout: () => reject(new Error("timeout")),
-      };
-      loader.load(
-        {
-          url: "https://recording.local/clip/seg-99.ts",
-        } as FragmentLoaderContext,
-        {} as LoaderConfiguration,
-        callbacks,
-      );
-    });
-    expect(missingCode).toBe(404);
-
-    let abortedCallbackFired = false;
-    let successAfterAbort = false;
-    const abortLoader = new PlaylistLoader({} as HlsConfig);
-    abortLoader.load(
-      { url: LOCAL_VOD_URL } as PlaylistLoaderContext,
-      {} as LoaderConfiguration,
-      {
-        onSuccess: () => {
-          successAfterAbort = true;
-        },
-        onError: () => {},
-        onTimeout: () => {},
-        onAbort: () => {
-          abortedCallbackFired = true;
-        },
-      },
-    );
-    abortLoader.abort();
-    await flush();
-    expect(abortedCallbackFired).toBe(true);
-    expect(successAfterAbort).toBe(false);
-    abortLoader.destroy();
-  });
-
+describe("recording-store", () => {
   test("recording-store falls back to in-memory Map when indexedDB is unavailable", async () => {
     const clipA: RecordingClip = {
       id: "store-test-a",
@@ -814,5 +657,872 @@ describe("RecordingService multi-camera recording", () => {
         ),
       ),
     );
+  });
+});
+
+type Mp4Box = {
+  readonly type: string;
+  readonly offset: number;
+  readonly size: number;
+  readonly payloadOffset: number;
+  readonly payloadSize: number;
+};
+
+function readFourCc(bytes: Uint8Array, offset: number): string {
+  return String.fromCharCode(
+    bytes[offset],
+    bytes[offset + 1],
+    bytes[offset + 2],
+    bytes[offset + 3],
+  );
+}
+
+function listBoxes(
+  bytes: Uint8Array,
+  start = 0,
+  end = bytes.byteLength,
+): Mp4Box[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const boxes: Mp4Box[] = [];
+  let offset = start;
+  while (offset + 8 <= end) {
+    const size = view.getUint32(offset);
+    if (size < 8 || offset + size > end) break;
+    boxes.push({
+      type: readFourCc(bytes, offset + 4),
+      offset,
+      size,
+      payloadOffset: offset + 8,
+      payloadSize: size - 8,
+    });
+    offset += size;
+  }
+  return boxes;
+}
+
+function findBox(
+  bytes: Uint8Array,
+  type: string,
+  start = 0,
+  end = bytes.byteLength,
+): Mp4Box {
+  const found = listBoxes(bytes, start, end).find((box) => box.type === type);
+  if (!found) throw new Error(`Missing MP4 box ${type}`);
+  return found;
+}
+
+function extractFirstSpsFromTs(tsBytes: Uint8Array): Uint8Array {
+  const payloads: Uint8Array[] = [];
+  let videoPid = -1;
+  let pmtPid = -1;
+  for (let offset = 0; offset + 188 <= tsBytes.length; offset += 188) {
+    if (tsBytes[offset] !== 0x47) continue;
+    const pusi = (tsBytes[offset + 1] & 0x40) !== 0;
+    const pid = ((tsBytes[offset + 1] & 0x1f) << 8) | tsBytes[offset + 2];
+    const afc = (tsBytes[offset + 3] >> 4) & 0x03;
+    let payload = offset + 4;
+    if (afc & 2) payload += 1 + tsBytes[payload];
+    if (!(afc & 1) || payload >= offset + 188) continue;
+    if (pid === 0 && pusi) {
+      const table = payload + 1 + tsBytes[payload];
+      pmtPid = ((tsBytes[table + 10] & 0x1f) << 8) | tsBytes[table + 11];
+    } else if (pid === pmtPid && pusi) {
+      const table = payload + 1 + tsBytes[payload];
+      const piLen = ((tsBytes[table + 10] & 0x0f) << 8) | tsBytes[table + 11];
+      videoPid =
+        ((tsBytes[table + 13 + piLen] & 0x1f) << 8) |
+        tsBytes[table + 14 + piLen];
+    } else if (pid === videoPid) {
+      const dataStart = pusi ? payload + 9 + tsBytes[payload + 8] : payload;
+      if (dataStart < offset + 188) {
+        payloads.push(tsBytes.subarray(dataStart, offset + 188));
+      }
+    }
+  }
+  const merged = new Uint8Array(
+    payloads.reduce((sum, part) => sum + part.byteLength, 0),
+  );
+  let cursor = 0;
+  for (const part of payloads) {
+    merged.set(part, cursor);
+    cursor += part.byteLength;
+  }
+  const starts: number[] = [];
+  for (let i = 0; i + 3 < merged.length; i++) {
+    if (merged[i] === 0 && merged[i + 1] === 0 && merged[i + 2] === 1) {
+      starts.push(i + 3);
+      i += 2;
+    }
+  }
+  for (let i = 0; i < starts.length; i++) {
+    const start = starts[i];
+    let end = i + 1 < starts.length ? starts[i + 1] - 3 : merged.length;
+    while (end > start && merged[end - 1] === 0) end--;
+    if ((merged[start] & 0x1f) === 7) return merged.slice(start, end);
+  }
+  throw new Error("No SPS found in TS fixture");
+}
+
+function encodePesTimestamp33(prefixBits: number, value: number): Uint8Array {
+  const wrapped = ((value % 8_589_934_592) + 8_589_934_592) % 8_589_934_592;
+  const high3 = Math.floor(wrapped / 1_073_741_824) & 0x07;
+  const rem30 = wrapped - high3 * 1_073_741_824;
+  return new Uint8Array([
+    (prefixBits << 4) | (high3 << 1) | 0x01,
+    (rem30 >>> 22) & 0xff,
+    (((rem30 >>> 15) & 0x7f) << 1) | 0x01,
+    (rem30 >>> 7) & 0xff,
+    ((rem30 & 0x7f) << 1) | 0x01,
+  ]);
+}
+
+function makeTsPacket(
+  pid: number,
+  pusi: boolean,
+  cc: number,
+  payload: Uint8Array,
+): Uint8Array {
+  const pkt = new Uint8Array(188);
+  pkt.fill(0xff);
+  pkt[0] = 0x47;
+  pkt[1] = (pusi ? 0x40 : 0) | ((pid >> 8) & 0x1f);
+  pkt[2] = pid & 0xff;
+  const maxPayload = 184;
+  if (payload.byteLength < maxPayload) {
+    const stuffBytes = maxPayload - payload.byteLength;
+    pkt[3] = 0x30 | (cc & 0x0f);
+    pkt[4] = stuffBytes - 1;
+    if (stuffBytes >= 2) pkt[5] = 0x00;
+    pkt.set(payload, 4 + stuffBytes);
+  } else {
+    pkt[3] = 0x10 | (cc & 0x0f);
+    pkt.set(payload.subarray(0, maxPayload), 4);
+  }
+  return pkt;
+}
+
+function makeSyntheticTs(options: {
+  readonly sps: Uint8Array;
+  readonly pps: Uint8Array;
+  readonly frames: readonly {
+    readonly pts: number;
+    readonly dts: number;
+    readonly idr: boolean;
+    readonly body: Uint8Array;
+  }[];
+  readonly audioFrames?: readonly {
+    readonly pts: number;
+    readonly rawAac: Uint8Array;
+  }[];
+}): Uint8Array {
+  const packets: Uint8Array[] = [];
+  const pat = new Uint8Array([
+    0x00, 0x00, 0xb0, 0x0d, 0x00, 0x01, 0xc1, 0x00, 0x00, 0x00, 0x01, 0xf0,
+    0x00, 0x00, 0x00, 0x00, 0x00,
+  ]);
+  packets.push(makeTsPacket(0, true, 0, pat));
+
+  const hasAudio = (options.audioFrames?.length ?? 0) > 0;
+  const pmtEntries = hasAudio
+    ? [0x1b, 0xe1, 0x00, 0xf0, 0x00, 0x0f, 0xe1, 0x01, 0xf0, 0x00]
+    : [0x1b, 0xe1, 0x00, 0xf0, 0x00];
+  const pmtSectionLength = 9 + pmtEntries.length + 4;
+  const pmt = new Uint8Array([
+    0x00,
+    0x02,
+    0xb0 | ((pmtSectionLength >> 8) & 0x0f),
+    pmtSectionLength & 0xff,
+    0x00,
+    0x01,
+    0xc1,
+    0x00,
+    0x00,
+    0xe1,
+    0x00,
+    0xf0,
+    0x00,
+    ...pmtEntries,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+  ]);
+  packets.push(makeTsPacket(4096, true, 0, pmt));
+
+  let videoCc = 0;
+  for (const frame of options.frames) {
+    const nals: Uint8Array[] = frame.idr
+      ? [
+          new Uint8Array([0, 0, 0, 1]),
+          options.sps,
+          new Uint8Array([0, 0, 0, 1]),
+          options.pps,
+          new Uint8Array([0, 0, 0, 1, 0x65]),
+          frame.body,
+        ]
+      : [new Uint8Array([0, 0, 0, 1, 0x41]), frame.body];
+    const esLength = nals.reduce((sum, part) => sum + part.byteLength, 0);
+    const hasDistinctDts = frame.dts !== frame.pts;
+    const headerLen = hasDistinctDts ? 10 : 5;
+    const pes = new Uint8Array(9 + headerLen + esLength);
+    pes.set([
+      0,
+      0,
+      1,
+      0xe0,
+      0,
+      0,
+      0x80,
+      hasDistinctDts ? 0xc0 : 0x80,
+      headerLen,
+    ]);
+    pes.set(encodePesTimestamp33(hasDistinctDts ? 3 : 2, frame.pts), 9);
+    if (hasDistinctDts) pes.set(encodePesTimestamp33(1, frame.dts), 14);
+    let cursor = 9 + headerLen;
+    for (const part of nals) {
+      pes.set(part, cursor);
+      cursor += part.byteLength;
+    }
+    for (let off = 0; off < pes.length; off += 184) {
+      packets.push(
+        makeTsPacket(
+          256,
+          off === 0,
+          videoCc++,
+          pes.subarray(off, Math.min(pes.length, off + 184)),
+        ),
+      );
+    }
+  }
+
+  let audioCc = 0;
+  for (const frame of options.audioFrames ?? []) {
+    const adtsLength = 7 + frame.rawAac.byteLength;
+    const adts = new Uint8Array(adtsLength);
+    adts[0] = 0xff;
+    adts[1] = 0xf1;
+    adts[2] = (1 << 6) | (3 << 2) | 0;
+    adts[3] = (2 << 6) | ((adtsLength >> 11) & 0x03);
+    adts[4] = (adtsLength >> 3) & 0xff;
+    adts[5] = ((adtsLength & 0x07) << 5) | 0x1f;
+    adts[6] = 0xfc;
+    adts.set(frame.rawAac, 7);
+
+    const pes = new Uint8Array(14 + adts.byteLength);
+    const pesLen = 8 + adts.byteLength;
+    pes.set([
+      0,
+      0,
+      1,
+      0xc0,
+      (pesLen >> 8) & 0xff,
+      pesLen & 0xff,
+      0x80,
+      0x80,
+      5,
+    ]);
+    pes.set(encodePesTimestamp33(2, frame.pts), 9);
+    pes.set(adts, 14);
+    packets.push(makeTsPacket(257, true, audioCc++, pes));
+  }
+
+  const out = new Uint8Array(packets.length * 188);
+  for (let i = 0; i < packets.length; i++) out.set(packets[i], i * 188);
+  return out;
+}
+
+describe("parseSpsDimensions and remuxSegmentsToMp4", () => {
+  test("decodes exact pixel dimensions and profile/level from both real Malang SPS fixtures and High 1080p", async () => {
+    const baselineTs = await readFixture("segment-baseline-head.bin");
+    const mainTs = await readFixture("segment-main-head.bin");
+
+    const baselineSps = parseSpsDimensions(extractFirstSpsFromTs(baselineTs));
+    expect(baselineSps).toEqual({
+      width: 1280,
+      height: 720,
+      profileIdc: 66,
+      profileCompat: 0,
+      levelIdc: 31,
+      chromaFormatIdc: 1,
+      bitDepthLumaMinus8: 0,
+      bitDepthChromaMinus8: 0,
+    });
+
+    const mainSps = parseSpsDimensions(extractFirstSpsFromTs(mainTs));
+    expect(mainSps).toEqual({
+      width: 1280,
+      height: 720,
+      profileIdc: 77,
+      profileCompat: 96,
+      levelIdc: 32,
+      chromaFormatIdc: 1,
+      bitDepthLumaMinus8: 0,
+      bitDepthChromaMinus8: 0,
+    });
+
+    const high1080pSps = new Uint8Array([
+      0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0,
+      0x44, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c,
+      0x60, 0xc6, 0x58,
+    ]);
+    const highInfo = parseSpsDimensions(high1080pSps);
+    expect(highInfo.width).toBe(1920);
+    expect(highInfo.height).toBe(1080);
+    expect(highInfo.profileIdc).toBe(100);
+    expect(highInfo.levelIdc).toBe(40);
+    expect(highInfo.chromaFormatIdc).toBe(1);
+
+    expect(parseSpsDimensions(new Uint8Array(0)).width).toBe(0);
+    expect(parseSpsDimensions(new Uint8Array([0x67, 0x42])).height).toBe(0);
+  });
+
+  test("remuxes single-segment and multi-segment clips from both Malang fixtures into faststart ISO BMFF MP4", async () => {
+    const baseline = await readFixture("segment-baseline-head.bin");
+    const main = await readFixture("segment-main-head.bin");
+
+    expect(remuxSegmentsToMp4([])).toBeNull();
+    expect(
+      remuxSegmentsToMp4([
+        { uri: "bad.ts", durationS: 2, bytes: new Uint8Array([1, 2, 3, 4]) },
+      ]),
+    ).toBeNull();
+
+    for (const fixture of [
+      { name: "baseline", bytes: baseline, codec: "avc1.42001f" },
+      { name: "main", bytes: main, codec: "avc1.4d6020" },
+    ]) {
+      const single = remuxSegmentsToMp4([
+        { uri: `${fixture.name}-0.ts`, durationS: 2, bytes: fixture.bytes },
+      ]);
+      expect(single).not.toBeNull();
+      if (!single) continue;
+
+      expect(single.width).toBe(1280);
+      expect(single.height).toBe(720);
+      expect(single.codec).toBe(fixture.codec);
+      expect(single.durationS).toBeCloseTo(2, 6);
+      expect(single.sampleCount).toBe(2);
+      expect(single.hasAudio).toBe(false);
+      expect(single.blob.type).toBe("video/mp4");
+      expect(single.blob.size).toBe(single.bytes.byteLength);
+
+      const topBoxes = listBoxes(single.bytes);
+      expect(topBoxes.map((box) => box.type)).toEqual(["ftyp", "moov", "mdat"]);
+
+      const [ftyp, moov, mdat] = topBoxes;
+      const view = new DataView(
+        single.bytes.buffer,
+        single.bytes.byteOffset,
+        single.bytes.byteLength,
+      );
+      expect(readFourCc(single.bytes, ftyp.payloadOffset)).toBe("isom");
+      expect(view.getUint32(ftyp.payloadOffset + 4)).toBe(0x00000200);
+      const brands = [
+        readFourCc(single.bytes, ftyp.payloadOffset + 8),
+        readFourCc(single.bytes, ftyp.payloadOffset + 12),
+        readFourCc(single.bytes, ftyp.payloadOffset + 16),
+        readFourCc(single.bytes, ftyp.payloadOffset + 20),
+      ];
+      expect(brands).toEqual(["isom", "iso2", "avc1", "mp41"]);
+
+      const mvhd = findBox(
+        single.bytes,
+        "mvhd",
+        moov.payloadOffset,
+        moov.offset + moov.size,
+      );
+      expect(view.getUint32(mvhd.payloadOffset + 12)).toBe(90_000);
+      expect(view.getUint32(mvhd.payloadOffset + 16)).toBe(180_000);
+
+      const trak = findBox(
+        single.bytes,
+        "trak",
+        moov.payloadOffset,
+        moov.offset + moov.size,
+      );
+      const mdia = findBox(
+        single.bytes,
+        "mdia",
+        trak.payloadOffset,
+        trak.offset + trak.size,
+      );
+      const minf = findBox(
+        single.bytes,
+        "minf",
+        mdia.payloadOffset,
+        mdia.offset + mdia.size,
+      );
+      const stbl = findBox(
+        single.bytes,
+        "stbl",
+        minf.payloadOffset,
+        minf.offset + minf.size,
+      );
+      const stblTypes = listBoxes(
+        single.bytes,
+        stbl.payloadOffset,
+        stbl.offset + stbl.size,
+      ).map((box) => box.type);
+      expect(stblTypes).toEqual([
+        "stsd",
+        "stts",
+        "stss",
+        "stsc",
+        "stsz",
+        "stco",
+      ]);
+
+      const stsd = findBox(
+        single.bytes,
+        "stsd",
+        stbl.payloadOffset,
+        stbl.offset + stbl.size,
+      );
+      const avc1 = findBox(
+        single.bytes,
+        "avc1",
+        stsd.payloadOffset + 8,
+        stsd.offset + stsd.size,
+      );
+      expect(view.getUint16(avc1.payloadOffset + 24)).toBe(1280);
+      expect(view.getUint16(avc1.payloadOffset + 26)).toBe(720);
+      const avcC = findBox(
+        single.bytes,
+        "avcC",
+        avc1.payloadOffset + 78,
+        avc1.offset + avc1.size,
+      );
+      expect(single.bytes[avcC.payloadOffset]).toBe(1);
+
+      const stss = findBox(
+        single.bytes,
+        "stss",
+        stbl.payloadOffset,
+        stbl.offset + stbl.size,
+      );
+      expect(view.getUint32(stss.payloadOffset + 4)).toBe(1);
+      expect(view.getUint32(stss.payloadOffset + 8)).toBe(1);
+
+      const stsz = findBox(
+        single.bytes,
+        "stsz",
+        stbl.payloadOffset,
+        stbl.offset + stbl.size,
+      );
+      const sampleCount = view.getUint32(stsz.payloadOffset + 8);
+      expect(sampleCount).toBe(2);
+      let sampleBytesSum = 0;
+      const sampleSizes: number[] = [];
+      for (let i = 0; i < sampleCount; i++) {
+        const size = view.getUint32(stsz.payloadOffset + 12 + i * 4);
+        sampleSizes.push(size);
+        sampleBytesSum += size;
+      }
+      expect(sampleBytesSum).toBe(mdat.payloadSize);
+
+      const stco = findBox(
+        single.bytes,
+        "stco",
+        stbl.payloadOffset,
+        stbl.offset + stbl.size,
+      );
+      const chunkOffset = view.getUint32(stco.payloadOffset + 8);
+      expect(chunkOffset).toBe(mdat.payloadOffset);
+
+      let sampleCursor = chunkOffset;
+      for (const sampleSize of sampleSizes) {
+        const sampleEnd = sampleCursor + sampleSize;
+        while (sampleCursor < sampleEnd) {
+          const nalLength = view.getUint32(sampleCursor);
+          expect(nalLength).toBeGreaterThan(0);
+          const nalType = single.bytes[sampleCursor + 4] & 0x1f;
+          expect(nalType).toBeGreaterThanOrEqual(1);
+          expect(nalType).toBeLessThanOrEqual(6);
+          sampleCursor += 4 + nalLength;
+        }
+        expect(sampleCursor).toBe(sampleEnd);
+      }
+
+      const multi = remuxSegmentsToMp4([
+        { uri: `${fixture.name}-0.ts`, durationS: 2, bytes: fixture.bytes },
+        { uri: `${fixture.name}-1.ts`, durationS: 2, bytes: fixture.bytes },
+        { uri: `${fixture.name}-2.ts`, durationS: 2, bytes: fixture.bytes },
+      ]);
+      expect(multi).not.toBeNull();
+      if (!multi) continue;
+      expect(multi.durationS).toBeCloseTo(6, 6);
+      expect(multi.sampleCount).toBe(6);
+
+      const multiTop = listBoxes(multi.bytes);
+      expect(multiTop.map((box) => box.type)).toEqual(["ftyp", "moov", "mdat"]);
+      const multiView = new DataView(
+        multi.bytes.buffer,
+        multi.bytes.byteOffset,
+        multi.bytes.byteLength,
+      );
+      const multiMoov = multiTop[1];
+      const multiMdat = multiTop[2];
+      const multiTrak = findBox(
+        multi.bytes,
+        "trak",
+        multiMoov.payloadOffset,
+        multiMoov.offset + multiMoov.size,
+      );
+      const multiMdia = findBox(
+        multi.bytes,
+        "mdia",
+        multiTrak.payloadOffset,
+        multiTrak.offset + multiTrak.size,
+      );
+      const multiMinf = findBox(
+        multi.bytes,
+        "minf",
+        multiMdia.payloadOffset,
+        multiMdia.offset + multiMdia.size,
+      );
+      const multiStbl = findBox(
+        multi.bytes,
+        "stbl",
+        multiMinf.payloadOffset,
+        multiMinf.offset + multiMinf.size,
+      );
+      const multiStss = findBox(
+        multi.bytes,
+        "stss",
+        multiStbl.payloadOffset,
+        multiStbl.offset + multiStbl.size,
+      );
+      expect(multiView.getUint32(multiStss.payloadOffset + 4)).toBe(3);
+      expect([
+        multiView.getUint32(multiStss.payloadOffset + 8),
+        multiView.getUint32(multiStss.payloadOffset + 12),
+        multiView.getUint32(multiStss.payloadOffset + 16),
+      ]).toEqual([1, 3, 5]);
+
+      const multiStco = findBox(
+        multi.bytes,
+        "stco",
+        multiStbl.payloadOffset,
+        multiStbl.offset + multiStbl.size,
+      );
+      expect(multiView.getUint32(multiStco.payloadOffset + 8)).toBe(
+        multiMdat.payloadOffset,
+      );
+    }
+  });
+
+  test("honors exact segment boundary trims and emits edts/elst for sub-segment trims", async () => {
+    const baseline = await readFixture("segment-baseline-head.bin");
+    const segments: RecordedSegment[] = [
+      { uri: "seg-0.ts", durationS: 2, bytes: baseline },
+      { uri: "seg-1.ts", durationS: 2, bytes: baseline },
+      { uri: "seg-2.ts", durationS: 2, bytes: baseline },
+    ];
+
+    const exactBoundary = remuxSegmentsToMp4(segments, 2, 4);
+    expect(exactBoundary).not.toBeNull();
+    if (!exactBoundary) return;
+    expect(exactBoundary.durationS).toBeCloseTo(2, 6);
+    expect(exactBoundary.sampleCount).toBe(2);
+    const exactMoov = findBox(exactBoundary.bytes, "moov");
+    const exactTrak = findBox(
+      exactBoundary.bytes,
+      "trak",
+      exactMoov.payloadOffset,
+      exactMoov.offset + exactMoov.size,
+    );
+    const exactTrakChildren = listBoxes(
+      exactBoundary.bytes,
+      exactTrak.payloadOffset,
+      exactTrak.offset + exactTrak.size,
+    ).map((box) => box.type);
+    expect(exactTrakChildren).toEqual(["tkhd", "mdia"]);
+
+    const subSegment = remuxSegmentsToMp4(segments, 0.5, 3.5);
+    expect(subSegment).not.toBeNull();
+    if (!subSegment) return;
+    expect(subSegment.durationS).toBeCloseTo(3, 6);
+    expect(subSegment.sampleCount).toBe(4);
+
+    const view = new DataView(
+      subSegment.bytes.buffer,
+      subSegment.bytes.byteOffset,
+      subSegment.bytes.byteLength,
+    );
+    const [ftyp, moov, mdat] = listBoxes(subSegment.bytes);
+    expect(ftyp.type).toBe("ftyp");
+    expect(moov.type).toBe("moov");
+    expect(mdat.type).toBe("mdat");
+
+    const mvhd = findBox(
+      subSegment.bytes,
+      "mvhd",
+      moov.payloadOffset,
+      moov.offset + moov.size,
+    );
+    expect(view.getUint32(mvhd.payloadOffset + 16)).toBe(270_000);
+
+    const trak = findBox(
+      subSegment.bytes,
+      "trak",
+      moov.payloadOffset,
+      moov.offset + moov.size,
+    );
+    const edts = findBox(
+      subSegment.bytes,
+      "edts",
+      trak.payloadOffset,
+      trak.offset + trak.size,
+    );
+    const elst = findBox(
+      subSegment.bytes,
+      "elst",
+      edts.payloadOffset,
+      edts.offset + edts.size,
+    );
+    expect(view.getUint32(elst.payloadOffset + 4)).toBe(1);
+    expect(view.getUint32(elst.payloadOffset + 8)).toBe(270_000);
+    expect(view.getInt32(elst.payloadOffset + 12)).toBe(45_000);
+
+    const mdia = findBox(
+      subSegment.bytes,
+      "mdia",
+      trak.payloadOffset,
+      trak.offset + trak.size,
+    );
+    const mdhd = findBox(
+      subSegment.bytes,
+      "mdhd",
+      mdia.payloadOffset,
+      mdia.offset + mdia.size,
+    );
+    expect(view.getUint32(mdhd.payloadOffset + 16)).toBe(315_000);
+
+    const minf = findBox(
+      subSegment.bytes,
+      "minf",
+      mdia.payloadOffset,
+      mdia.offset + mdia.size,
+    );
+    const stbl = findBox(
+      subSegment.bytes,
+      "stbl",
+      minf.payloadOffset,
+      minf.offset + minf.size,
+    );
+    const stts = findBox(
+      subSegment.bytes,
+      "stts",
+      stbl.payloadOffset,
+      stbl.offset + stbl.size,
+    );
+    const sttsCount = view.getUint32(stts.payloadOffset + 4);
+    let sttsTotal = 0;
+    for (let i = 0; i < sttsCount; i++) {
+      const count = view.getUint32(stts.payloadOffset + 8 + i * 8);
+      const delta = view.getUint32(stts.payloadOffset + 12 + i * 8);
+      sttsTotal += count * delta;
+    }
+    expect(sttsTotal).toBe(315_000);
+
+    const stco = findBox(
+      subSegment.bytes,
+      "stco",
+      stbl.payloadOffset,
+      stbl.offset + stbl.size,
+    );
+    expect(view.getUint32(stco.payloadOffset + 8)).toBe(mdat.payloadOffset);
+  });
+
+  test("handles 33-bit timestamp wraparound, B-frame ctts offsets, and optional ADTS AAC audio track", async () => {
+    const baselineTs = await readFixture("segment-baseline-head.bin");
+    const sps = extractFirstSpsFromTs(baselineTs);
+    const pps = new Uint8Array([0x68, 0xce, 0x3c, 0x80]);
+    const nearWrap = 8_589_934_592 - 3_600;
+
+    const seg0Bytes = makeSyntheticTs({
+      sps,
+      pps,
+      frames: [
+        {
+          dts: nearWrap,
+          pts: nearWrap + 3_600,
+          idr: true,
+          body: new Uint8Array([1, 2, 3, 4]),
+        },
+        {
+          dts: nearWrap + 3_600,
+          pts: nearWrap + 7_200,
+          idr: false,
+          body: new Uint8Array([5, 6, 7]),
+        },
+      ],
+      audioFrames: [
+        { pts: nearWrap, rawAac: new Uint8Array([0x21, 0x10, 0x04, 0x60]) },
+        {
+          pts: nearWrap + 1_920,
+          rawAac: new Uint8Array([0x21, 0x10, 0x04, 0x61]),
+        },
+      ],
+    });
+    const seg1Bytes = makeSyntheticTs({
+      sps,
+      pps,
+      frames: [
+        {
+          dts: 3_600,
+          pts: 3_600,
+          idr: true,
+          body: new Uint8Array([8, 9, 10, 11]),
+        },
+        {
+          dts: 7_200,
+          pts: 7_200,
+          idr: false,
+          body: new Uint8Array([12, 13]),
+        },
+      ],
+      audioFrames: [
+        { pts: 3_600, rawAac: new Uint8Array([0x21, 0x10, 0x04, 0x62]) },
+      ],
+    });
+
+    const result = remuxSegmentsToMp4([
+      { uri: "wrap-0.ts", durationS: 0.08, bytes: seg0Bytes },
+      { uri: "wrap-1.ts", durationS: 0.08, bytes: seg1Bytes },
+    ]);
+    expect(result).not.toBeNull();
+    if (!result) return;
+
+    expect(result.hasAudio).toBe(true);
+    expect(result.sampleCount).toBe(4);
+    expect(result.durationS).toBeCloseTo(14_400 / 90_000, 6);
+
+    const view = new DataView(
+      result.bytes.buffer,
+      result.bytes.byteOffset,
+      result.bytes.byteLength,
+    );
+    const [, moov, mdat] = listBoxes(result.bytes);
+    const traks = listBoxes(
+      result.bytes,
+      moov.payloadOffset,
+      moov.offset + moov.size,
+    ).filter((box) => box.type === "trak");
+    expect(traks).toHaveLength(2);
+
+    const videoMdia = findBox(
+      result.bytes,
+      "mdia",
+      traks[0].payloadOffset,
+      traks[0].offset + traks[0].size,
+    );
+    const videoMinf = findBox(
+      result.bytes,
+      "minf",
+      videoMdia.payloadOffset,
+      videoMdia.offset + videoMdia.size,
+    );
+    const videoStbl = findBox(
+      result.bytes,
+      "stbl",
+      videoMinf.payloadOffset,
+      videoMinf.offset + videoMinf.size,
+    );
+    const ctts = findBox(
+      result.bytes,
+      "ctts",
+      videoStbl.payloadOffset,
+      videoStbl.offset + videoStbl.size,
+    );
+    expect(view.getUint32(ctts.payloadOffset + 4)).toBe(2);
+    expect(view.getUint32(ctts.payloadOffset + 8)).toBe(2);
+    expect(view.getUint32(ctts.payloadOffset + 12)).toBe(3_600);
+    expect(view.getUint32(ctts.payloadOffset + 16)).toBe(2);
+    expect(view.getUint32(ctts.payloadOffset + 20)).toBe(0);
+
+    const videoStco = findBox(
+      result.bytes,
+      "stco",
+      videoStbl.payloadOffset,
+      videoStbl.offset + videoStbl.size,
+    );
+    const videoStsz = findBox(
+      result.bytes,
+      "stsz",
+      videoStbl.payloadOffset,
+      videoStbl.offset + videoStbl.size,
+    );
+    const videoCount = view.getUint32(videoStsz.payloadOffset + 8);
+    let videoBytesTotal = 0;
+    for (let i = 0; i < videoCount; i++) {
+      videoBytesTotal += view.getUint32(videoStsz.payloadOffset + 12 + i * 4);
+    }
+
+    const audioMdia = findBox(
+      result.bytes,
+      "mdia",
+      traks[1].payloadOffset,
+      traks[1].offset + traks[1].size,
+    );
+    const audioMinf = findBox(
+      result.bytes,
+      "minf",
+      audioMdia.payloadOffset,
+      audioMdia.offset + audioMdia.size,
+    );
+    const audioStbl = findBox(
+      result.bytes,
+      "stbl",
+      audioMinf.payloadOffset,
+      audioMinf.offset + audioMinf.size,
+    );
+    const audioStsd = findBox(
+      result.bytes,
+      "stsd",
+      audioStbl.payloadOffset,
+      audioStbl.offset + audioStbl.size,
+    );
+    const mp4a = findBox(
+      result.bytes,
+      "mp4a",
+      audioStsd.payloadOffset + 8,
+      audioStsd.offset + audioStsd.size,
+    );
+    const esds = findBox(
+      result.bytes,
+      "esds",
+      mp4a.payloadOffset + 28,
+      mp4a.offset + mp4a.size,
+    );
+    expect(result.bytes[esds.payloadOffset + 4 + 22]).toBe(0x11);
+    expect(result.bytes[esds.payloadOffset + 4 + 23]).toBe(0x90);
+
+    const audioStco = findBox(
+      result.bytes,
+      "stco",
+      audioStbl.payloadOffset,
+      audioStbl.offset + audioStbl.size,
+    );
+    const audioStsz = findBox(
+      result.bytes,
+      "stsz",
+      audioStbl.payloadOffset,
+      audioStbl.offset + audioStbl.size,
+    );
+    const audioCount = view.getUint32(audioStsz.payloadOffset + 8);
+    expect(audioCount).toBe(3);
+    let audioBytesTotal = 0;
+    for (let i = 0; i < audioCount; i++) {
+      audioBytesTotal += view.getUint32(audioStsz.payloadOffset + 12 + i * 4);
+    }
+
+    expect(view.getUint32(videoStco.payloadOffset + 8)).toBe(
+      mdat.payloadOffset,
+    );
+    expect(view.getUint32(audioStco.payloadOffset + 8)).toBe(
+      mdat.payloadOffset + videoBytesTotal,
+    );
+    expect(videoBytesTotal + audioBytesTotal).toBe(mdat.payloadSize);
   });
 });
