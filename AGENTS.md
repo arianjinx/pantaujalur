@@ -54,7 +54,7 @@ this session has it. Both cloud runtimes share `.agents/setup`,
 
 ## Landing
 
-A slice lands straight on `main`: `git pull --rebase && scripts/verify.sh &&
+A slice lands straight on `main`: `git pull --rebase &&
 git push`. `.githooks/pre-push` runs `scripts/verify.sh` on the commit it
 pushes. A push deploys nothing.
 
