@@ -1,26 +1,40 @@
 import {
   CCTV_TIMEOUT_MS,
   cctvFetch,
-  SESSION_REJECTED,
+  type CctvStreamPath,
+  GRANT_REJECTED,
+  markGrantNeedsRenew,
   timedOutAs,
-  withCctvSession,
+  withStreamGrant,
 } from "./cctv-session";
 
 export const STREAM_FILE = /^\d{1,40}(?:_[0-9p]{1,20})?\.(?:m3u8|ts)$/;
+
+function streamIdFrom(file: string): string {
+  const separator = file.search(/[_.]/);
+  return separator === -1 ? file : file.slice(0, separator);
+}
 
 export async function streamFile(file: string): Promise<Response> {
   if (!STREAM_FILE.test(file)) {
     return new Response("Invalid stream file name", { status: 400 });
   }
+  const streamId = streamIdFrom(file);
+  const isPlaylist = file.endsWith(".m3u8");
   const startedAt = Date.now();
-  const upstream = await withCctvSession(async (headers) => {
-    const response = await cctvFetch(`/cctv-stream/streams/${file}`, {
+  const upstream = await withStreamGrant(streamId, async (grant, headers) => {
+    const path: CctvStreamPath = isPlaylist
+      ? grant.playlistPath
+      : (`${grant.basePath}${file}` as CctvStreamPath);
+    const response = await cctvFetch(path, {
       headers,
       signal: AbortSignal.timeout(CCTV_TIMEOUT_MS),
     });
-    if (response.status !== 403) return response;
+    if (response.headers.get("X-SG-Renew") === "1")
+      markGrantNeedsRenew(streamId);
+    if (response.status !== 401 && response.status !== 403) return response;
     await response.body?.cancel();
-    return SESSION_REJECTED;
+    return GRANT_REJECTED;
   }).catch(timedOutAs(`send ${file}`));
   if (!upstream.ok) {
     await upstream.body?.cancel();
@@ -31,7 +45,6 @@ export async function streamFile(file: string): Promise<Response> {
       headers: { "Server-Timing": upstreamTiming(startedAt) },
     });
   }
-  const isPlaylist = file.endsWith(".m3u8");
   const headers = new Headers({
     "Content-Type":
       upstream.headers.get("Content-Type") ??

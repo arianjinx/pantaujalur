@@ -7,9 +7,11 @@ import {
 } from "../components/keyframe";
 import {
   cctvFetch,
+  type CctvStreamPath,
   CctvUnavailable,
-  SESSION_REJECTED,
-  withCctvSession,
+  GRANT_REJECTED,
+  markGrantNeedsRenew,
+  withStreamGrant,
 } from "./cctv-session";
 import { STREAM_FILE } from "./stream";
 
@@ -23,8 +25,7 @@ export const MAX_MEMORY_BYTES = 8 * 1024 * 1024;
 const CAPTURE_TIMEOUT_MS = 20_000;
 const WAIT_LIMIT_MS = 25_000;
 const STREAM_ID = /^\d{1,40}$/;
-const STREAMS_PATH = "/cctv-stream/streams/";
-const PLAYLIST_BASE = `https://city.invalid${STREAMS_PATH}`;
+const PLAYLIST_ORIGIN = "https://city.invalid";
 const CACHE_PATH = "/api/frame-cache/";
 
 export type Frame = {
@@ -202,23 +203,50 @@ async function storeShared(key: string, frame: Frame) {
   }
 }
 
-async function cityFile(file: string, init: RequestInit): Promise<Response> {
-  return withCctvSession(async (headers) => {
-    const response = await cctvFetch(`/cctv-stream/streams/${file}`, {
+async function cityPlaylist(
+  streamId: string,
+  init: RequestInit,
+): Promise<{ response: Response; basePath: string }> {
+  return withStreamGrant(streamId, async (grant, headers) => {
+    const response = await cctvFetch(grant.playlistPath, {
       ...init,
       headers: { ...headers, ...(init.headers as Record<string, string>) },
     });
-    if (response.status !== 403) return response;
+    if (response.headers.get("X-SG-Renew") === "1")
+      markGrantNeedsRenew(streamId);
+    if (response.status !== 401 && response.status !== 403)
+      return { response, basePath: grant.basePath };
     await response.body?.cancel();
-    return SESSION_REJECTED;
+    return GRANT_REJECTED;
   });
 }
 
-function segmentFile(uri: string): string | null {
-  const url = new URL(uri, PLAYLIST_BASE);
-  if (url.origin !== new URL(PLAYLIST_BASE).origin || url.search) return null;
-  if (!url.pathname.startsWith(STREAMS_PATH)) return null;
-  const file = url.pathname.slice(STREAMS_PATH.length);
+async function citySegment(
+  streamId: string,
+  file: string,
+  init: RequestInit,
+): Promise<Response> {
+  return withStreamGrant(streamId, async (grant, headers) => {
+    const response = await cctvFetch(
+      `${grant.basePath}${file}` as CctvStreamPath,
+      {
+        ...init,
+        headers: { ...headers, ...(init.headers as Record<string, string>) },
+      },
+    );
+    if (response.headers.get("X-SG-Renew") === "1")
+      markGrantNeedsRenew(streamId);
+    if (response.status !== 401 && response.status !== 403) return response;
+    await response.body?.cancel();
+    return GRANT_REJECTED;
+  });
+}
+
+function segmentFile(uri: string, basePath: string): string | null {
+  const url = new URL(uri, `${PLAYLIST_ORIGIN}${basePath}`);
+  if (url.origin !== PLAYLIST_ORIGIN || url.search) return null;
+  if (!url.pathname.startsWith(basePath)) return null;
+  const file = url.pathname.slice(basePath.length);
   return STREAM_FILE.test(file) && file.endsWith(".ts") ? file : null;
 }
 
@@ -303,7 +331,10 @@ async function capture(
   streamId: string,
   signal: AbortSignal,
 ): Promise<Outcome> {
-  const playlistResponse = await cityFile(`${streamId}.m3u8`, { signal });
+  const { response: playlistResponse, basePath } = await cityPlaylist(
+    streamId,
+    { signal },
+  );
   if (playlistResponse.status === 404) {
     await playlistResponse.body?.cancel();
     return { kind: "refused", status: 404, reason: "Stream is offline" };
@@ -324,7 +355,7 @@ async function capture(
       status: 404,
       reason: "The playlist lists no segment",
     };
-  const file = segmentFile(newest.uri);
+  const file = segmentFile(newest.uri, basePath);
   if (!file)
     return {
       kind: "unavailable",
@@ -332,7 +363,10 @@ async function capture(
     };
   try {
     const keyframe = await segmentKeyframe((start, end) =>
-      cityFile(file, { signal, headers: { Range: `bytes=${start}-${end}` } }),
+      citySegment(streamId, file, {
+        signal,
+        headers: { Range: `bytes=${start}-${end}` },
+      }),
     );
     const endedAt = newest.ended
       ? (lastModified(playlistResponse) ?? capturedAt)

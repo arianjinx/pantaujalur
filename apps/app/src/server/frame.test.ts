@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { HELD_FRAME_MS, SHARED_FRAME_MS } from "../api/contract";
 import { createKeyframeReader, nalTypes } from "../components/keyframe";
-import { CctvUnavailable } from "./cctv-session";
+import { CctvUnavailable, forgetCctvSessions } from "./cctv-session";
 import {
   cityCapturesRunning,
   forgetFrames,
@@ -25,6 +25,7 @@ import {
 const TESTDATA = join(import.meta.dir, "../../../../testdata");
 const TS_PACKET = 188;
 const LAST_MODIFIED = "Mon, 30 Nov 2026 03:00:00 GMT";
+const STREAM_BASE = "/teman/WebRTCApp/streams/";
 
 const recordedHeads = [
   {
@@ -105,19 +106,45 @@ function chunked(bytes: Uint8Array) {
   });
 }
 
-function answer(request: Request): Response {
+async function answer(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
-  if (path === "/sebaran-cctv")
-    return new Response("<html></html>", {
-      headers: { "Set-Cookie": "NANCY_TOKEN_W=t; Path=/" },
-    });
+  if (path === "/api/stream/session")
+    return new Response(
+      JSON.stringify({ status: true, data: { expires_in: 900 } }),
+      {
+        headers: [
+          ["Content-Type", "application/json"],
+          ["Set-Cookie", "__Host-psid=s1; Path=/; HttpOnly; Secure"],
+        ],
+      },
+    );
+  if (path === "/api/stream/token") {
+    const body = (await request.clone().json()) as { stream_id?: string };
+    const streamId = body.stream_id ?? "42";
+    return new Response(
+      JSON.stringify({
+        status: true,
+        data: {
+          stream_id: streamId,
+          ttl_seconds: 600,
+          stream_url: `${STREAM_BASE}${streamId}.m3u8`,
+        },
+      }),
+      {
+        headers: [
+          ["Content-Type", "application/json"],
+          ["Set-Cookie", `__Secure-sg=t-${streamId}; Path=/; HttpOnly; Secure`],
+        ],
+      },
+    );
+  }
   if (path.endsWith(".m3u8"))
     return city.playlist === null
       ? new Response("Not Found", { status: 404 })
       : new Response(city.playlist, {
           headers: { "Last-Modified": LAST_MODIFIED },
         });
-  if (path !== `/cctv-stream/streams/${city.segmentName}`)
+  if (path !== `${STREAM_BASE}${city.segmentName}`)
     return new Response("Not Found", { status: 404 });
   const range = request.headers.get("Range")?.match(/^bytes=(\d+)-(\d+)$/);
   if (!city.honorsRange || !range)
@@ -169,6 +196,7 @@ beforeEach(async () => {
   playlistGate = null;
   globalThis.fetch = fakeFetch;
   forgetFrames();
+  forgetCctvSessions();
   requests = [];
   segmentBytesSent = 0;
   city = {
@@ -192,7 +220,7 @@ const ask = (streamId = "42", fresh = false) =>
 const cityAsks = () =>
   requests
     .map((r) => new URL(r.url).pathname)
-    .filter((path) => path.startsWith("/cctv-stream/"));
+    .filter((path) => path.startsWith(STREAM_BASE));
 
 async function frameOf(response: Response) {
   return {
@@ -262,12 +290,12 @@ describe("streamFrame", () => {
     expect((await ask()).status).toBe(404);
     later(HELD_FRAME_MS - 1);
     expect((await ask("42", true)).status).toBe(404);
-    expect(cityAsks()).toEqual(["/cctv-stream/streams/42.m3u8"]);
+    expect(cityAsks()).toEqual(["/teman/WebRTCApp/streams/42.m3u8"]);
     later(1);
     expect((await ask()).status).toBe(404);
     expect(cityAsks()).toEqual([
-      "/cctv-stream/streams/42.m3u8",
-      "/cctv-stream/streams/42.m3u8",
+      "/teman/WebRTCApp/streams/42.m3u8",
+      "/teman/WebRTCApp/streams/42.m3u8",
     ]);
   });
 
@@ -322,7 +350,7 @@ describe("streamFrame", () => {
     expect((await ask("../42")).status).toBe(400);
     city.playlist = "#EXTM3U\n#EXTINF:2.0,\n../../etc/passwd\n";
     await expect(ask()).rejects.toBeInstanceOf(CctvUnavailable);
-    expect(cityAsks()).toEqual(["/cctv-stream/streams/42.m3u8"]);
+    expect(cityAsks()).toEqual(["/teman/WebRTCApp/streams/42.m3u8"]);
   });
 
   test("serves a frame from the last 60 s without the city, and fresh=1 inside 10 s serves the held frame with no upstream call", async () => {
@@ -370,13 +398,13 @@ describe("streamFrame", () => {
     expect(MAX_CITY_CAPTURES).toBe(6);
     expect(cityCapturesRunning()).toBe(6);
     expect(cityAsks()).toEqual(
-      ids.slice(0, 6).map((id) => `/cctv-stream/streams/${id}.m3u8`),
+      ids.slice(0, 6).map((id) => `/teman/WebRTCApp/streams/${id}.m3u8`),
     );
     open();
     const answers = await Promise.all(asked);
     expect(answers.map((r) => r.status)).toEqual(Array(8).fill(200));
     expect(cityAsks().filter((path) => path.endsWith(".m3u8"))).toHaveLength(7);
-    expect(cityAsks().at(-2)).toBe("/cctv-stream/streams/7.m3u8");
+    expect(cityAsks().at(-2)).toBe("/teman/WebRTCApp/streams/7.m3u8");
     expect(cityCapturesRunning()).toBe(0);
   });
 
@@ -404,7 +432,7 @@ describe("streamFrame", () => {
     open();
     const answers = await Promise.all(asked);
     expect(answers.every((r) => r.status === 200)).toBe(true);
-    expect(cityAsks()).not.toContain("/cctv-stream/streams/999.m3u8");
+    expect(cityAsks()).not.toContain("/teman/WebRTCApp/streams/999.m3u8");
     expect(cityCapturesRunning()).toBe(0);
   });
 

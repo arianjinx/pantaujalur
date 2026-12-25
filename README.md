@@ -14,7 +14,7 @@ The project is in use and has one owner. There is no public instance. Run it fro
 <img src=".github/route.jpg" alt="The route from Stasiun Malang to Jl. Kayutangan, with the 19 cameras along it" width="49%">
 <img src=".github/wall.jpg" alt="The camera wall: one photo per camera, ordered along the route" width="49%">
 
-See traffic before you leave. pantaujalur is an unofficial client of the city's public CCTV map at <https://cctv.malangkota.go.id/sebaran-cctv>. Maps come from OpenStreetMap, routes from OSRM, and place search from Nominatim. It needs no API key and no account.
+See traffic before you leave. pantaujalur is an unofficial client of the city's public CCTV map at <https://cctv.malangkota.go.id/>. Maps come from OpenStreetMap, routes from OSRM, and place search from Nominatim. It needs no API key and no account.
 
 ## Quick start
 
