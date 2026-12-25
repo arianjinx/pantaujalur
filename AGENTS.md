@@ -80,10 +80,26 @@ script, `/manifest.webmanifest`, and `/api/*` from the Worker, and that at
 least half of 8 cameras give a snapshot.
 
 The live relay is not the one `bun run relay:deploy` installs. It is a system
-service on the owner's always-on home machine, running its own copy of
-`apps/relay/server.ts`. A change to that file is live only once an agent on
-that machine updates the copy, so never send the owner to run `relay:deploy`.
-Land and check the relay first, then deploy the Worker.
+service on the owner's always-on home machine, which takes
+`apps/relay/server.ts` from `main` by itself within the hour. A push is the
+relay's deploy: keep no other copy of that file, and never send the owner to
+run `relay:deploy`. When the Worker needs a relay change, land the relay, wait
+until it is live, then deploy the Worker.
+
+Every 15 minutes that machine loads the live camera list and 6 snapshots. When
+fewer than half work, it restarts the relay and its tunnel. When that does not
+help, it alerts the owner's phone with the last error. A restart cannot fix a
+change on the city's side, so an alert usually means the city's site changed.
+Compare what it answers to `GET /`, `POST /api/stream/session` and
+`POST /api/stream/token` with `apps/app/src/server/cctv-cameras.ts` and
+`cctv-session.ts`. The city refuses cloud addresses, so do this on a home
+network.
+
+The city limits the relay's address: about 20 new sessions a minute and 25
+token requests at once, then `429`. One session serves every camera, so the
+Worker keeps one per isolate and the relay hands all isolates the same one for
+5 minutes. A few cameras have no stream, and the city answers their token
+request with `404`.
 
 When the live check fails, revert the change on `main`, push, and run
 `bun run deploy` again to roll back. Ask the owner before `--allow-destroy`,

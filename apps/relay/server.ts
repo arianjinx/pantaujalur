@@ -23,11 +23,13 @@ const RETURNED_HEADERS = [
   "X-SG-Renew",
 ];
 const UPSTREAM_TIMEOUT_MS = 15_000;
+const SESSION_PATH = "/api/stream/session";
+const TOKEN_PATH = "/api/stream/token";
+const SESSION_REUSED_MS = 5 * 60 * 1000;
 
 function isAllowed(method: string, path: string): boolean {
   if (path === "/") return method === "GET";
-  if (path === "/api/stream/session" || path === "/api/stream/token")
-    return method === "POST";
+  if (path === SESSION_PATH || path === TOKEN_PATH) return method === "POST";
   if (method !== "GET") return false;
   const gateway = STREAM_GATEWAY.exec(path);
   if (gateway) return STREAM_FILE.test(gateway[1] ?? "");
@@ -49,6 +51,27 @@ export function createRelay(secret: string) {
       expected,
     );
 
+  let session: { answer: Promise<Response>; openedAt: number } | null = null;
+
+  async function sharedSession(request: Request): Promise<Response> {
+    if (!session || Date.now() - session.openedAt >= SESSION_REUSED_MS) {
+      const opened = {
+        answer: forward(request, SESSION_PATH).then(
+          async (response) => new Response(await response.text(), response),
+        ),
+        openedAt: Date.now(),
+      };
+      session = opened;
+      const forget = () => {
+        if (session === opened) session = null;
+      };
+      opened.answer.then((response) => {
+        if (!response.ok) forget();
+      }, forget);
+    }
+    return (await session.answer).clone();
+  }
+
   async function respond(request: Request, path: string): Promise<Response> {
     if (request.method === "GET" && path === "/healthz")
       return new Response("ok\n");
@@ -56,7 +79,13 @@ export function createRelay(secret: string) {
       return new Response("Unauthorized\n", { status: 401 });
     if (!isAllowed(request.method, path))
       return new Response("Not found\n", { status: 404 });
+    if (path === SESSION_PATH) return sharedSession(request);
+    const response = await forward(request, path);
+    if (path === TOKEN_PATH && response.status === 401) session = null;
+    return response;
+  }
 
+  async function forward(request: Request, path: string): Promise<Response> {
     const headers = new Headers();
     for (const name of FORWARDED_HEADERS) {
       const value = request.headers.get(name);

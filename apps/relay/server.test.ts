@@ -6,11 +6,13 @@ const SECRET = "s".repeat(64);
 const realFetch = globalThis.fetch;
 let upstreamRequests: Request[] = [];
 
+let upstreamStatus = 200;
+
 const upstreamFetch = mock(
   async (input: string | URL | Request, init?: RequestInit) => {
     upstreamRequests.push(new Request(input, init));
     return new Response("upstream body", {
-      status: 200,
+      status: upstreamStatus,
       headers: [
         ["Content-Type", "text/html"],
         ["Server", "nginx"],
@@ -29,9 +31,11 @@ afterAll(() => {
 });
 beforeEach(() => {
   upstreamRequests = [];
+  upstreamStatus = 200;
+  relay = createRelay(SECRET);
 });
 
-const relay = createRelay(SECRET);
+let relay = createRelay(SECRET);
 const send = (path: string, init: RequestInit = {}, secret = SECRET) =>
   relay(
     new Request(`http://relay:8080${path}`, {
@@ -39,6 +43,32 @@ const send = (path: string, init: RequestInit = {}, secret = SECRET) =>
       headers: { ...init.headers, "x-relay-secret": secret },
     }),
   );
+
+describe("one city session for every caller", () => {
+  const open = () => send("/api/stream/session", { method: "POST" });
+
+  test("shares one session between callers, cookies and body included", async () => {
+    const answers = [...(await Promise.all([open(), open()])), await open()];
+    expect(upstreamRequests).toHaveLength(1);
+    for (const answer of answers) {
+      expect(answer.headers.getSetCookie()[0]).toContain("__Host-psid=s1");
+      expect(await answer.text()).toBe("upstream body");
+    }
+  });
+
+  test("asks again after a refusal, and after the city rejects the session", async () => {
+    upstreamStatus = 429;
+    expect((await open()).status).toBe(429);
+    upstreamStatus = 200;
+    await open();
+    expect(upstreamRequests).toHaveLength(2);
+    upstreamStatus = 401;
+    await send("/api/stream/token", { method: "POST" });
+    upstreamStatus = 200;
+    await open();
+    expect(upstreamRequests).toHaveLength(4);
+  });
+});
 
 describe("relay", () => {
   test("answers /healthz without the secret", async () => {
