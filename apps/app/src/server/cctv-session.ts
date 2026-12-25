@@ -11,7 +11,6 @@ export const CCTV_TIMEOUT_MS = 15_000;
 const DEFAULT_SESSION_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 10 * 60 * 1000;
 const EXPIRY_SKEW_MS = 30_000;
-const MAX_STREAMS_PER_SESSION = 2;
 const MAX_CACHED_GRANTS = 128;
 const MAX_ERROR_BYTES = 512;
 
@@ -47,12 +46,6 @@ export type StreamGrant = {
 type PublicSession = {
   readonly cookie: string;
   readonly expiresAt: number;
-  readonly streamIds: Set<string>;
-};
-
-type OpeningSession = {
-  readonly promise: Promise<PublicSession>;
-  readonly streamIds: Set<string>;
 };
 
 export type CctvStreamBasePath =
@@ -104,7 +97,7 @@ const decodeToken = Schema.decodeUnknownOption(TokenPayload);
 const decodeError = Schema.decodeUnknownOption(ErrorPayload);
 
 let currentSession: PublicSession | null = null;
-let openingSession: OpeningSession | null = null;
+let openingSession: Promise<PublicSession> | null = null;
 const grants = new Map<string, StreamGrant>();
 const openingGrants = new Map<string, Promise<StreamGrant>>();
 
@@ -258,9 +251,7 @@ export async function cctvFetch(
   return fetch(new URL(path, relay), { ...init, headers });
 }
 
-async function openPublicSession(
-  initialStreamIds: Set<string>,
-): Promise<PublicSession> {
+async function openPublicSession(): Promise<PublicSession> {
   const response = await cctvFetch("/api/stream/session", {
     method: "POST",
     headers: {
@@ -294,47 +285,26 @@ async function openPublicSession(
     data?.expires_at,
     DEFAULT_SESSION_TTL_MS,
   );
-  return { cookie, expiresAt, streamIds: initialStreamIds };
+  return { cookie, expiresAt };
 }
 
-function acquirePublicSession(
-  streamId: string,
-  forceNew: boolean,
-): Promise<PublicSession> {
-  const now = Date.now();
+function acquirePublicSession(): Promise<PublicSession> {
   if (
-    !forceNew &&
     currentSession !== null &&
-    now < currentSession.expiresAt - EXPIRY_SKEW_MS &&
-    (currentSession.streamIds.has(streamId) ||
-      currentSession.streamIds.size < MAX_STREAMS_PER_SESSION)
-  ) {
-    currentSession.streamIds.add(streamId);
+    Date.now() < currentSession.expiresAt - EXPIRY_SKEW_MS
+  )
     return Promise.resolve(currentSession);
-  }
-  if (
-    !forceNew &&
-    openingSession !== null &&
-    (openingSession.streamIds.has(streamId) ||
-      openingSession.streamIds.size < MAX_STREAMS_PER_SESSION)
-  ) {
-    openingSession.streamIds.add(streamId);
-    return openingSession.promise;
-  }
-  const streamIds = new Set([streamId]);
-  const slot: OpeningSession = {
-    streamIds,
-    promise: openPublicSession(streamIds)
-      .then((session) => {
-        currentSession = session;
-        return session;
-      })
-      .finally(() => {
-        if (openingSession === slot) openingSession = null;
-      }),
-  };
-  openingSession = slot;
-  return slot.promise;
+  if (openingSession !== null) return openingSession;
+  const pending = openPublicSession()
+    .then((session) => {
+      currentSession = session;
+      return session;
+    })
+    .finally(() => {
+      if (openingSession === pending) openingSession = null;
+    });
+  openingSession = pending;
+  return pending;
 }
 
 function tokenBodyFor(streamId: string, target: StreamTarget | undefined) {
@@ -381,10 +351,7 @@ async function askToken(
       `Could not reach the CCTV token server: ${String(error)}`,
     );
   });
-  const quotaSpent =
-    response.status === 429 &&
-    (response.headers.get("Content-Type") ?? "").includes("json");
-  if (response.status === 401 || quotaSpent) {
+  if (response.status === 401) {
     return { kind: "retry", summary: await upstreamErrorSummary(response) };
   }
   if (!response.ok) {
@@ -436,11 +403,11 @@ async function openStreamGrant(streamId: string): Promise<StreamGrant> {
   let lastError: unknown = null;
   for (const target of candidates) {
     try {
-      const firstSession = await acquirePublicSession(streamId, false);
+      const firstSession = await acquirePublicSession();
       const first = await askToken(streamId, target, firstSession);
       if (first.kind === "grant") return first.grant;
       if (currentSession === firstSession) currentSession = null;
-      const freshSession = await acquirePublicSession(streamId, true);
+      const freshSession = await acquirePublicSession();
       const retried = await askToken(streamId, target, freshSession);
       if (retried.kind === "grant") return retried.grant;
       throw new CctvUnavailable(

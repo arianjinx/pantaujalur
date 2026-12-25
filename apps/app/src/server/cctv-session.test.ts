@@ -29,7 +29,6 @@ const realTimeout = AbortSignal.timeout;
 let sessionsOpened = 0;
 let tokensIssued = 0;
 let sessionBlocked = false;
-let tokenRateLimitedOnce = false;
 let tokensThrottled = false;
 let stalledPath: string | null = null;
 let portalHtml = "";
@@ -37,7 +36,7 @@ let portalStatus = 200;
 let portalBody: string | null = null;
 let renewOnNextStream = false;
 const requests: Request[] = [];
-const sessionStreamCounts = new Map<string, Set<string>>();
+const knownSessions = new Set<string>();
 
 const neverAnswered = (signal: AbortSignal | null | undefined) =>
   new Promise<Response>((_, reject) =>
@@ -132,7 +131,7 @@ globalThis.fetch = mock(
       }
       sessionsOpened += 1;
       const psid = `s${sessionsOpened}`;
-      sessionStreamCounts.set(psid, new Set());
+      knownSessions.add(psid);
       return new Response(
         JSON.stringify({
           status: true,
@@ -160,33 +159,12 @@ globalThis.fetch = mock(
       const psid = request.headers
         .get("Cookie")
         ?.match(/__Host-psid=([^;]+)/)?.[1];
-      if (!psid || !sessionStreamCounts.has(psid)) {
+      if (!psid || !knownSessions.has(psid)) {
         return new Response(
           JSON.stringify({ status: false, message: "Sesi tidak valid" }),
           { status: 401, headers: { "Content-Type": "application/json" } },
         );
       }
-      const streams = sessionStreamCounts.get(psid) ?? new Set<string>();
-      if (tokenRateLimitedOnce) {
-        tokenRateLimitedOnce = false;
-        return new Response(
-          JSON.stringify({
-            status: false,
-            message: "Batas pemutaran tercapai (maksimal 2 kamera aktif)",
-          }),
-          { status: 429, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (!streams.has(streamId) && streams.size >= 2) {
-        return new Response(
-          JSON.stringify({
-            status: false,
-            message: "Batas pemutaran tercapai (maksimal 2 kamera aktif)",
-          }),
-          { status: 429, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      streams.add(streamId);
       tokensIssued += 1;
       return new Response(
         JSON.stringify({
@@ -225,7 +203,6 @@ beforeEach(() => {
   sessionsOpened = 0;
   tokensIssued = 0;
   sessionBlocked = false;
-  tokenRateLimitedOnce = false;
   tokensThrottled = false;
   stalledPath = null;
   portalHtml = "";
@@ -233,7 +210,7 @@ beforeEach(() => {
   portalBody = null;
   renewOnNextStream = false;
   requests.length = 0;
-  sessionStreamCounts.clear();
+  knownSessions.clear();
   forgetCctvSessions();
   forgetCamerasCache();
 });
@@ -329,23 +306,23 @@ describe("withStreamGrant", () => {
     expect(tokensIssued).toBe(1);
   });
 
-  test("opens a fresh public session past two streams to respect the 2-camera session quota", async () => {
+  test("serves every stream from one session, because the city limits new sessions per address", async () => {
     const results = await Promise.all(
       ["101", "102", "103", "104"].map((id) =>
         withStreamGrant(id, async (grant) => grant.cookie),
       ),
     );
-    expect(sessionsOpened).toBe(2);
+    expect(sessionsOpened).toBe(1);
     expect(tokensIssued).toBe(4);
-    expect(results[0]).toContain("__Host-psid=s1");
-    expect(results[2]).toContain("__Host-psid=s2");
+    expect(results.every((c) => c.includes("__Host-psid=s1"))).toBe(true);
   });
 
-  test("rotates to a fresh session on 429 and retries the token request once", async () => {
-    tokenRateLimitedOnce = true;
-    const headers = await withStreamGrant("101", async (_g, h) => h);
+  test("opens a fresh session once when the city forgets the current one", async () => {
+    await withStreamGrant("101", async (_g, h) => h);
+    knownSessions.clear();
+    const headers = await withStreamGrant("102", async (_g, h) => h);
     expect(sessionsOpened).toBe(2);
-    expect(headers.Cookie).toBe("__Host-psid=s2; __Secure-sg=t1");
+    expect(headers.Cookie).toContain("__Host-psid=s2");
   });
 
   test("opens no second session when the city throttles the relay's address", async () => {

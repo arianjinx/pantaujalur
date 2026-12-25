@@ -76,7 +76,14 @@ uncommented name in `.env.example` in the environment, verifies a clean `main` t
 `scripts/deploy-guard.ts` to refuse any plan that replaces or deletes a
 resource unless `--allow-destroy` is passed, runs `alchemy deploy --stage prod
 --yes`, and checks that production answers the home page, its hashed index
-script, `/manifest.webmanifest`, and `/api/*` from the Worker.
+script, `/manifest.webmanifest`, and `/api/*` from the Worker, and that at
+least half of 8 cameras give a snapshot.
+
+The live relay is not the one `bun run relay:deploy` installs. It is a system
+service on the owner's always-on home machine, running its own copy of
+`apps/relay/server.ts`. A change to that file is live only once an agent on
+that machine updates the copy, so never send the owner to run `relay:deploy`.
+Land and check the relay first, then deploy the Worker.
 
 When the live check fails, revert the change on `main`, push, and run
 `bun run deploy` again to roll back. Ask the owner before `--allow-destroy`,

@@ -5,6 +5,7 @@ const ROOT = join(import.meta.dir, "..");
 const REQUEST_TIMEOUT_MS = 20_000;
 const LIVE_RETRIES = 5;
 const LIVE_BACKOFF_MS = 2_000;
+const CAMERAS_TRIED = 8;
 
 const REQUIRED_ENV = [
   "CLOUDFLARE_API_TOKEN",
@@ -203,6 +204,39 @@ async function fetchWithRetry(url: string) {
   );
 }
 
+async function verifyCameras(url: string) {
+  const list = (await (await fetchWithRetry(`${url}/api/cameras`)).json()) as {
+    streamId: string;
+  }[];
+  if (list.length === 0) fail(`${url}/api/cameras lists no camera.`);
+  const step = Math.max(1, Math.floor(list.length / CAMERAS_TRIED));
+  const tried = list
+    .filter((_, index) => index % step === 0)
+    .slice(0, CAMERAS_TRIED);
+  const answers = await Promise.all(
+    tried.map(async ({ streamId }) => {
+      try {
+        const res = await fetch(`${url}/api/frame/${streamId}?fresh=1`, {
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        await res.body?.cancel();
+        return res.status;
+      } catch {
+        return 0;
+      }
+    }),
+  );
+  const shown = answers.filter((status) => status === 200).length;
+  if (shown * 2 < tried.length) {
+    fail(
+      `only ${shown} of ${tried.length} cameras gave a snapshot (HTTP ${answers.join(", ")}).`,
+    );
+  }
+  console.log(
+    `deploy: ${list.length} cameras listed, ${shown} of ${tried.length} tried gave a snapshot.`,
+  );
+}
+
 async function verifyLive(url: string) {
   const home = await fetchWithRetry(`${url}/`);
   const html = await home.text();
@@ -251,4 +285,5 @@ if (import.meta.main) {
   runDeployGuard(allowDestroy);
   const url = await runAlchemyDeploy();
   await verifyLive(url);
+  await verifyCameras(url);
 }
