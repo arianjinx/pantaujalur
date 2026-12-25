@@ -1,5 +1,7 @@
 import { Schema } from "effect";
 
+import { streamTargets } from "./cctv-cameras";
+
 const CCTV_ORIGIN = "https://cctv.malangkota.go.id";
 const PORTAL_URL = `${CCTV_ORIGIN}/`;
 const BROWSER_USER_AGENT =
@@ -105,23 +107,12 @@ let currentSession: PublicSession | null = null;
 let openingSession: OpeningSession | null = null;
 const grants = new Map<string, StreamGrant>();
 const openingGrants = new Map<string, Promise<StreamGrant>>();
-const cameraTargets = new Map<string, readonly StreamTarget[]>();
 
 export function forgetCctvSessions() {
   currentSession = null;
   openingSession = null;
   grants.clear();
   openingGrants.clear();
-  cameraTargets.clear();
-}
-
-export function registerCameraTargets(
-  entries: Iterable<readonly [string, readonly StreamTarget[]]>,
-) {
-  cameraTargets.clear();
-  for (const [streamId, targets] of entries) {
-    if (targets.length > 0) cameraTargets.set(streamId, targets);
-  }
 }
 
 export function markGrantNeedsRenew(streamId: string) {
@@ -390,7 +381,10 @@ async function askToken(
       `Could not reach the CCTV token server: ${String(error)}`,
     );
   });
-  if (response.status === 401 || response.status === 429) {
+  const quotaSpent =
+    response.status === 429 &&
+    (response.headers.get("Content-Type") ?? "").includes("json");
+  if (response.status === 401 || quotaSpent) {
     return { kind: "retry", summary: await upstreamErrorSummary(response) };
   }
   if (!response.ok) {
@@ -436,9 +430,9 @@ function storeGrant(streamId: string, grant: StreamGrant) {
 }
 
 async function openStreamGrant(streamId: string): Promise<StreamGrant> {
-  const targets = cameraTargets.get(streamId);
+  const targets = await streamTargets(streamId);
   const candidates: readonly (StreamTarget | undefined)[] =
-    targets && targets.length > 0 ? targets : [undefined];
+    targets.length > 0 ? targets : [undefined];
   let lastError: unknown = null;
   for (const target of candidates) {
     try {

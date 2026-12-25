@@ -30,6 +30,7 @@ let sessionsOpened = 0;
 let tokensIssued = 0;
 let sessionBlocked = false;
 let tokenRateLimitedOnce = false;
+let tokensThrottled = false;
 let stalledPath: string | null = null;
 let portalHtml = "";
 let portalStatus = 200;
@@ -145,6 +146,11 @@ globalThis.fetch = mock(
         },
       );
     }
+    if (path === "/api/stream/token" && tokensThrottled)
+      return new Response("<html>429 Too Many Requests</html>", {
+        status: 429,
+        headers: { "Content-Type": "text/html", Server: "nginx" },
+      });
     if (path === "/api/stream/token") {
       const body = (await request.clone().json()) as {
         stream_id?: string;
@@ -220,6 +226,7 @@ beforeEach(() => {
   tokensIssued = 0;
   sessionBlocked = false;
   tokenRateLimitedOnce = false;
+  tokensThrottled = false;
   stalledPath = null;
   portalHtml = "";
   portalStatus = 200;
@@ -265,6 +272,26 @@ describe("getCameras and extractInitialCameras", () => {
       stream_server_base_url: "http://10.0.7.2/teman/WebRTCApp",
       stream_server_hls_pattern: "{base_url}/streams/{stream_id}.m3u8",
     });
+  });
+
+  test("a cold isolate sends portal targets with its first tokens and loads the list once", async () => {
+    await Promise.all([
+      streamFile("340493797437204668929658.m3u8"),
+      streamFile("259213973885550105439889.m3u8"),
+    ]);
+    const paths = requests.map((r) => new URL(r.url).pathname);
+    expect(paths.filter((path) => path === "/")).toHaveLength(1);
+    const bodies = await Promise.all(
+      requests
+        .filter((r) => r.url.endsWith("/api/stream/token"))
+        .map((r) => r.json()),
+    );
+    expect(bodies).toContainEqual(
+      expect.objectContaining({
+        stream_id: "340493797437204668929658",
+        node: "ANTMEDIA_PUBLIC",
+      }),
+    );
   });
 
   test("surfaces the Malang firewall JSON error instead of hiding the body", async () => {
@@ -319,6 +346,14 @@ describe("withStreamGrant", () => {
     const headers = await withStreamGrant("101", async (_g, h) => h);
     expect(sessionsOpened).toBe(2);
     expect(headers.Cookie).toBe("__Host-psid=s2; __Secure-sg=t1");
+  });
+
+  test("opens no second session when the city throttles the relay's address", async () => {
+    tokensThrottled = true;
+    await expect(withStreamGrant("101", async (_g, h) => h)).rejects.toThrow(
+      "HTTP 429",
+    );
+    expect(sessionsOpened).toBe(1);
   });
 
   test("opens a new grant and retries once when upstream rejects the current stream token", async () => {

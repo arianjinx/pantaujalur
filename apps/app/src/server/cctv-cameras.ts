@@ -7,7 +7,6 @@ import {
   cctvFetch,
   CctvUnavailable,
   portalHeaders,
-  registerCameraTargets,
   type StreamTarget,
   timedOutAs,
   upstreamErrorSummary,
@@ -166,7 +165,13 @@ export function extractInitialCameras(html: string): unknown[] {
   return parsed;
 }
 
-async function fetchCameras(): Promise<Camera[]> {
+type CameraList = {
+  readonly cameras: Camera[];
+  readonly targets: ReadonlyMap<string, readonly StreamTarget[]>;
+  readonly fetchedAt: number;
+};
+
+async function fetchCameraList(): Promise<CameraList> {
   const response = await cctvFetch("/", {
     headers: {
       ...portalHeaders(),
@@ -188,14 +193,12 @@ async function fetchCameras(): Promise<Camera[]> {
   }
   const rows = extractInitialCameras(await response.text());
   const cameras: Camera[] = [];
-  const targetsByStreamId: [string, StreamTarget[]][] = [];
+  const targets = new Map<string, readonly StreamTarget[]>();
   for (const row of rows) {
     const parsed = decodeRow(row);
     if (parsed._tag !== "Some") continue;
     cameras.push(toCamera(parsed.value));
-    const targets = targetsFor(parsed.value);
-    if (targets.length > 0)
-      targetsByStreamId.push([parsed.value.stream_id, targets]);
+    targets.set(parsed.value.stream_id, targetsFor(parsed.value));
   }
   if (cameras.length === 0)
     throw new CctvUnavailable("CCTV portal contained no valid cameras");
@@ -204,20 +207,39 @@ async function fetchCameras(): Promise<Camera[]> {
       `Skipped ${rows.length - cameras.length} malformed camera rows`,
     );
   }
-  registerCameraTargets(targetsByStreamId);
-  return cameras;
+  return { cameras, targets, fetchedAt: Date.now() };
 }
 
-let cache: { cameras: Camera[]; fetchedAt: number } | null = null;
+let cache: CameraList | null = null;
+let loading: Promise<CameraList> | null = null;
 
 export function forgetCamerasCache() {
   cache = null;
+  loading = null;
+}
+
+function cameraList(): Promise<CameraList> {
+  if (cache !== null && Date.now() - cache.fetchedAt < CACHE_TTL_MS)
+    return Promise.resolve(cache);
+  if (loading !== null) return loading;
+  const pending = fetchCameraList()
+    .then((list) => {
+      cache = list;
+      return list;
+    })
+    .finally(() => {
+      if (loading === pending) loading = null;
+    });
+  loading = pending;
+  return pending;
 }
 
 export async function getCameras(): Promise<Camera[]> {
-  if (cache !== null && Date.now() - cache.fetchedAt < CACHE_TTL_MS)
-    return cache.cameras;
-  const cameras = await fetchCameras();
-  cache = { cameras, fetchedAt: Date.now() };
-  return cameras;
+  return (await cameraList()).cameras;
+}
+
+export async function streamTargets(
+  streamId: string,
+): Promise<readonly StreamTarget[]> {
+  return (await cameraList()).targets.get(streamId) ?? [];
 }

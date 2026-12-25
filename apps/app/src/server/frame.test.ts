@@ -87,6 +87,18 @@ type City = {
   segmentName: string;
 };
 
+const portalPage = `<script>self.__next_f.push([1,${JSON.stringify(
+  `a:{"initialCameras":${JSON.stringify([
+    {
+      id: "cam-42",
+      name: "Jl. Ijen",
+      stream_id: "42",
+      latitude: "-7.97",
+      longitude: "112.62",
+    },
+  ])}}`,
+)}])</script>`;
+
 let city: City;
 let requests: Request[] = [];
 let segmentBytesSent = 0;
@@ -108,6 +120,7 @@ function chunked(bytes: Uint8Array) {
 
 async function answer(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
+  if (path === "/") return new Response(portalPage);
   if (path === "/api/stream/session")
     return new Response(
       JSON.stringify({ status: true, data: { expires_in: 900 } }),
