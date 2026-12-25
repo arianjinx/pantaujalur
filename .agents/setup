@@ -1,7 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ "$(git rev-parse --is-shallow-repository)" != true ] || git fetch --unshallow
+
+gitleaks_version=8.30.1
+osv_version=2.7.1
+node_version=24.24.0
+pins='
+a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e bun-v1.5.0/bun-linux-x64.zip
+95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d bun-v1.5.0/bun-linux-x64-baseline.zip
+24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159 bun-v1.5.0/bun-linux-aarch64.zip
+02fc11bf84ae4fc0ff8b63e744f4e25599a277109e144f65b0e2f491bc9e29d5 bun-v1.5.0/bun-darwin-x64.zip
+4a680c67c2534ead464546ef32f541a74de6559790ff9876e029e937d0dfc4ec bun-v1.5.0/bun-darwin-x64-baseline.zip
+f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67 bun-v1.5.0/bun-darwin-aarch64.zip
+551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz
+dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 v8.30.1/gitleaks_8.30.1_darwin_x64.tar.gz
+b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz
+fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8 v2.7.1/osv-scanner_linux_amd64
+983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81 v2.7.1/osv-scanner_linux_arm64
+b8420d5485ba792626315f1bf9a5a2046e971d38eea75bf9090c38852dbc3b1b v2.7.1/osv-scanner_darwin_amd64
+b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3 v2.7.1/osv-scanner_darwin_arm64
+dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937 v24.24.0/node-v24.24.0-linux-x64.tar.gz
+b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8 v24.24.0/node-v24.24.0-linux-arm64.tar.gz
+584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272 v24.24.0/node-v24.24.0-darwin-x64.tar.gz
+a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14 v24.24.0/node-v24.24.0-darwin-arm64.tar.gz
+'
+
+fail() { echo "setup: $*" >&2; return 1; }
 
 step() {
   local name=$1 start=$SECONDS
@@ -11,230 +36,170 @@ step() {
   echo "<== $name ($((SECONDS - start))s)"
 }
 
-can_sudo() { command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; }
+as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
 
-is_antigravity() {
-  [ -n "${ANTIGRAVITY_APP_DATA_DIR:-}" ] || [ -n "${JULES_SESSION_ID:-}" ]
+apt_fresh=
+apt_install() {
+  command -v apt-get >/dev/null || fail "no apt-get here; install $* yourself, then run this again" || return 1
+  if [ -z "$apt_fresh" ]; then as_root apt-get update -qq >/dev/null || return 1; fi
+  apt_fresh=1
+  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$@" >/dev/null || return 1
 }
 
-is_amp_orb() {
-  [ "${AMP_ORB:-}" = 1 ]
+need() { command -v "$1" >/dev/null || apt_install "${2:-$1}"; }
+
+fetch() {
+  local url=$1 file=$2 sum=${3:-} got
+  [ -n "$sum" ] || sum=$(awk -v name="${url#"${url%/*/*}/"}" '$2 == name { print $1 }' <<<"$pins")
+  [ -n "$sum" ] || fail "no pinned SHA-256 for $url; add it to repo/templates/setup in the arianjinx-mode skill" || return 1
+  need curl || return 1
+  curl -fsSL -o "$tmp/download" "$url" || return 1
+  got=$({ sha256sum "$tmp/download" 2>/dev/null || shasum -a 256 "$tmp/download"; } | cut -d' ' -f1)
+  [ "$got" = "$sum" ] || fail "$url has SHA-256 $got, not the pinned $sum" || return 1
+  mv "$tmp/download" "$file"
 }
 
-version=$(sed -n 's/^[[:space:]]*"packageManager":[[:space:]]*"bun@\([^"]*\)".*/\1/p' package.json | head -n 1)
-if [ -z "$version" ]; then
-  echo 'setup: package.json has no "packageManager": "bun@<version>"' >&2
-  exit 1
-fi
-
-sha256_check() {
-  local expected=$1 file=$2
-  if command -v sha256sum >/dev/null 2>&1; then
-    echo "$expected  $file" | sha256sum -c --status - || return 1
-  else
-    echo "$expected  $file" | shasum -a 256 -c --status - || return 1
-  fi
-}
-
-persist_path_dir() {
-  local dir=$1
-  case ":$PATH:" in
-    *":$dir:"*) ;;
-    *) export PATH="$dir:$PATH" ;;
-  esac
-  if is_antigravity && [ -f "$HOME/.bashrc" ]; then
-    sed -i '/case \$- in/,/esac/d' "$HOME/.bashrc" 2>/dev/null || true
-    local line="export PATH=\"$dir:\$PATH\""
-    grep -qxF "$line" "$HOME/.bashrc" || echo "$line" >> "$HOME/.bashrc"
-  fi
-}
-
-install_binary() {
-  local src=$1 name=$2
-  if [ -w /usr/local/bin ]; then
-    install -m 755 "$src" "/usr/local/bin/$name"
-    echo "/usr/local/bin/$name"
-  elif can_sudo; then
-    sudo install -m 755 "$src" "/usr/local/bin/$name"
-    echo "/usr/local/bin/$name"
-  else
-    mkdir -p "$HOME/.local/bin"
-    install -m 755 "$src" "$HOME/.local/bin/$name"
-    persist_path_dir "$HOME/.local/bin"
-    echo "$HOME/.local/bin/$name"
-  fi
-}
-
-bun_sum() {
-  case "$1" in
-    1.5.0:linux-x64) echo a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e ;;
-    1.5.0:linux-x64-baseline) echo 95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d ;;
-    1.5.0:linux-aarch64) echo 24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159 ;;
-    1.5.0:darwin-x64) echo 02fc11bf84ae4fc0ff8b63e744f4e25599a277109e144f65b0e2f491bc9e29d5 ;;
-    1.5.0:darwin-aarch64) echo f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67 ;;
-  esac
-}
-
-pinned_bun() {
-  local bin
-  for bin in /usr/local/bin/bun "$(command -v bun || true)" "${BUN_INSTALL:-$HOME/.bun}/bin/bun" "$HOME/.bun/bin/bun" "$HOME/.local/bin/bun"; do
-    if [ -x "$bin" ] && [ "$("$bin" --version 2>/dev/null || true)" = "$version" ]; then
-      echo "$bin"
-      return
-    fi
-  done
-  return 1
-}
-
-install_bun() {
-  command -v unzip >/dev/null || { echo "setup: unzip is required to install Bun $version" >&2 && return 1; }
-  local os arch target sum dir dest
-  os=$(uname -s | tr '[:upper:]' '[:lower:]')
-  arch=$(uname -m)
-  case "$arch" in
-    x86_64 | amd64)
-      if [ "$os" = linux ] && ! grep -q avx2 /proc/cpuinfo 2>/dev/null; then
-        arch=x64-baseline
-      else
-        arch=x64
-      fi
-      ;;
-    aarch64 | arm64) arch=aarch64 ;;
-  esac
-  target="${os}-${arch}"
-  sum=$(bun_sum "${version}:${target}")
-  [ -n "$sum" ] || { echo "setup: no checksum for bun $version ($target); update bun_sum in .agents/setup" >&2 && return 1; }
-  dir=$(mktemp -d)
-  curl -fsSLo "$dir/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$version/bun-$target.zip" || { rm -rf "$dir" && return 1; }
-  sha256_check "$sum" "$dir/bun.zip" || { echo "setup: the bun download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
-  unzip -q "$dir/bun.zip" -d "$dir" || { rm -rf "$dir" && return 1; }
-  dest=$(install_binary "$dir/bun-$target/bun" bun) || { rm -rf "$dir" && return 1; }
-  rm -rf "$dir"
-  if [ "$dest" = /usr/local/bin/bun ] && can_sudo; then
-    sudo ln -sfn /usr/local/bin/bun /usr/local/bin/bunx
-  elif [ -w "$(dirname "$dest")" ]; then
-    ln -sfn "$dest" "$(dirname "$dest")/bunx"
-  fi
-}
-
-align_bun_on_path() {
-  local bin=$1 current
-  if [ "$bin" != /usr/local/bin/bun ] && can_sudo; then
-    sudo ln -sfn "$bin" /usr/local/bin/bun
-    sudo ln -sfn "$bin" /usr/local/bin/bunx
-    bin=/usr/local/bin/bun
-  fi
-  current=$(command -v bun 2>/dev/null || true)
-  if [ -n "$current" ] && [ "$current" != "$bin" ] && [ "$("$current" --version 2>/dev/null || true)" != "$version" ]; then
-    if can_sudo; then
-      sudo ln -sfn "$bin" "$current"
-      sudo ln -sfn "$bin" "$(dirname "$current")/bunx"
-    else
-      persist_path_dir "$(dirname "$bin")"
-    fi
-  fi
-  export PATH="$(dirname "$bin"):$PATH"
+put() {
+  local dir=${3:-$HOME/.local/bin}
+  mkdir -p "$dir" && install -m 755 "$1" "$dir/$2" || return 1
   hash -r
 }
 
-dependencies() {
-  local bin
-  bin=$(pinned_bun) || { install_bun && bin=$(pinned_bun); } || {
-    echo "setup: expected Bun $version" >&2
-    return 1
-  }
-  align_bun_on_path "$bin"
-  bun --version
-  bun install --frozen-lockfile
+expose() {
+  [ "$os" = linux ] || return 0
+  local target found
+  target=$(command -v "$1")
+  while IFS= read -r found; do
+    [ ! "$found" -ef "$target" ] || return 0
+    as_root ln -sfn "$target" "$found" </dev/null 2>/dev/null || return 0
+  done < <(PATH=$machine_path type -ap "$1" || true; echo "/usr/local/bin/$1")
 }
 
-has_chrome() {
-  command -v google-chrome >/dev/null 2>&1 || [ -x "${CHROME_EXECUTABLE:-}" ] || [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]
-}
-
-amd64_cloud_with_sudo() {
-  (is_amp_orb || is_antigravity) && [ "$(dpkg --print-architecture 2>/dev/null || true)" = amd64 ] && can_sudo
-}
-
-google_chrome() {
-  if ! has_chrome; then
-    local dir
-    dir=$(mktemp -d)
-    curl -fsSLo "$dir/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-    sudo apt-get update -qq
-    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$dir/chrome.deb"
-    rm -rf "$dir"
+remember() {
+  [ "$os" = linux ] || return 0
+  local rc=$HOME/${2:-.bashrc} kept=
+  if [ -e "$rc" ] || [ -L "$rc" ]; then
+    [ -w "$rc" ] || return 0
+    kept=$(line=$1 awk '
+      /^[ \t]*case "?\$-"? in/ { inside = 1; block = "" }
+      inside { block = block $0 "\n"; if (/esac/) { inside = 0; if (block !~ /return/) printf "%s", block }; next }
+      $0 != ENVIRON["line"]' "$rc")
   fi
-  if command -v google-chrome >/dev/null 2>&1; then
-    google-chrome --version
-  elif [ -x "${CHROME_EXECUTABLE:-}" ]; then
-    "$CHROME_EXECUTABLE" --version
+  { [ -z "$kept" ] || printf '%s\n\n' "$kept"; printf '%s\n' "$1"; } >"$rc"
+}
+
+reported() { "$1" "${2:---version}" 2>/dev/null | sed -n 1p || true; }
+
+fast_cpu() {
+  if [ "$os" = linux ]; then grep -qw avx2 /proc/cpuinfo; else [ "$(sysctl -n hw.optional.avx2_0 2>/dev/null)" = 1 ]; fi
+}
+
+pinned_bun() {
+  if [ "$(reported bun)" != "$bun_version" ]; then
+    local build=bun-$os-$arch
+    [ "$arch" != arm64 ] || build=bun-$os-aarch64
+    [ "$arch" != x64 ] || fast_cpu || build=$build-baseline
+    need unzip
+    fetch "https://github.com/oven-sh/bun/releases/download/bun-v$bun_version/$build.zip" "$tmp/bun.zip"
+    unzip -qo "$tmp/bun.zip" -d "$tmp"
+    put "$tmp/$build/bun" bun "$HOME/.bun/bin"
+    ln -sfn bun "$HOME/.bun/bin/bunx"
+    [ "$(reported bun)" = "$bun_version" ] || fail "Bun $bun_version does not run on this machine"
   fi
-}
-
-gitleaks_version=8.30.1
-gitleaks_sum() {
-  case "$1" in
-    linux_x64) echo 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
-    linux_arm64) echo e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
-    darwin_x64) echo dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
-    darwin_arm64) echo b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
-  esac
-}
-
-gitleaks_cli() {
-  if [ "$(gitleaks version 2>/dev/null)" != "$gitleaks_version" ]; then
-    local os arch target dir sum
-    os=$(uname -s | tr '[:upper:]' '[:lower:]')
-    arch=$(uname -m)
-    case "$arch" in x86_64 | amd64) arch=x64 ;; aarch64) arch=arm64 ;; esac
-    target="${os}_${arch}"
-    sum=$(gitleaks_sum "$target")
-    [ -n "$sum" ] || { echo "setup: no gitleaks build for $target, so scripts/verify.sh fails" >&2 && return 1; }
-    dir=$(mktemp -d)
-    curl -fsSLo "$dir/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks_version/gitleaks_${gitleaks_version}_$target.tar.gz" || { rm -rf "$dir" && return 1; }
-    sha256_check "$sum" "$dir/gitleaks.tar.gz" || { echo "setup: the gitleaks download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
-    tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
-    install_binary "$dir/gitleaks" gitleaks >/dev/null
-    rm -rf "$dir"
+  if ! command -v bunx >/dev/null; then
+    mkdir -p "$HOME/.bun/bin"
+    ln -sfn "$(command -v bun)" "$HOME/.bun/bin/bunx"
   fi
-  gitleaks version
+  expose bun
+  expose bunx
 }
 
-osv_scanner_version=2.7.1
-osv_scanner_sum() {
-  case "$1" in
-    linux_amd64) echo fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8 ;;
-    linux_arm64) echo 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81 ;;
-    darwin_amd64) echo b8420d5485ba792626315f1bf9a5a2046e971d38eea75bf9090c38852dbc3b1b ;;
-    darwin_arm64) echo b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3 ;;
-  esac
-}
-
-osv_scanner_cli() {
-  if ! osv-scanner --version 2>/dev/null | grep -x "osv-scanner version: $osv_scanner_version" >/dev/null; then
-    local os arch target dir sum
-    os=$(uname -s | tr '[:upper:]' '[:lower:]')
-    arch=$(uname -m)
-    case "$arch" in x86_64 | amd64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
-    target="${os}_${arch}"
-    sum=$(osv_scanner_sum "$target")
-    [ -n "$sum" ] || { echo "setup: no osv-scanner build for $target, so scripts/verify.sh fails" >&2 && return 1; }
-    dir=$(mktemp -d)
-    curl -fsSLo "$dir/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v$osv_scanner_version/osv-scanner_$target" || { rm -rf "$dir" && return 1; }
-    sha256_check "$sum" "$dir/osv-scanner" || { echo "setup: the osv-scanner download does not match its checksum" >&2 && rm -rf "$dir" && return 1; }
-    install_binary "$dir/osv-scanner" osv-scanner >/dev/null
-    rm -rf "$dir"
+pinned_gitleaks() {
+  if [ "$(reported gitleaks version)" != "$gitleaks_version" ]; then
+    fetch "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks_version/gitleaks_${gitleaks_version}_${os}_$arch.tar.gz" "$tmp/gitleaks.tar.gz"
+    tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp" gitleaks
+    put "$tmp/gitleaks" gitleaks
+    [ "$(reported gitleaks version)" = "$gitleaks_version" ] || fail "gitleaks $gitleaks_version does not run on this machine"
   fi
-  osv-scanner --version | grep -x "osv-scanner version: $osv_scanner_version"
+  expose gitleaks
 }
 
-hooks() { git config core.hooksPath .githooks; }
+pinned_osv_scanner() {
+  if [ "$(reported osv-scanner)" != "osv-scanner version: $osv_version" ]; then
+    fetch "https://github.com/google/osv-scanner/releases/download/v$osv_version/osv-scanner_${os}_${arch/x64/amd64}" "$tmp/osv-scanner"
+    put "$tmp/osv-scanner" osv-scanner
+    [ "$(reported osv-scanner)" = "osv-scanner version: $osv_version" ] || fail "osv-scanner $osv_version does not run on this machine"
+  fi
+  expose osv-scanner
+}
 
-step "bun $version and dependencies" dependencies
-step "gitleaks $gitleaks_version" gitleaks_cli
-step "osv-scanner $osv_scanner_version" osv_scanner_cli
-step "git hooks" hooks
-if has_chrome || amd64_cloud_with_sudo; then
-  step "Google Chrome for Playwright and Lighthouse" google_chrome
+node_fits() {
+  bun -e 'process.exit(Bun.semver.satisfies(process.argv[1].slice(1), process.argv[2]) ? 0 : 1)' "$(reported node)" "$1"
+}
+
+need_node() {
+  if ! node_fits "$1"; then
+    local build=node-v$node_version-$os-$arch
+    fetch "https://nodejs.org/dist/v$node_version/$build.tar.gz" "$tmp/node.tar.gz" || return 1
+    tar -xzf "$tmp/node.tar.gz" -C "$tmp" "$build/bin/node" || return 1
+    put "$tmp/$build/bin/node" node || return 1
+    node_fits "$1" || fail "Node $node_version does not run here or is outside $1" || return 1
+  fi
+  expose node
+}
+
+engines_node() {
+  local range
+  while IFS= read -r range <&3; do need_node "$range"; done 3< <(
+    git ls-files -z -- ':(glob)**/package.json' | xargs -0 bun -e '
+      for (const file of process.argv.slice(1)) {
+        const range = JSON.parse(await Bun.file(file).text()).engines?.node;
+        if (range) console.log(range);
+      }'
+  )
+}
+
+machine_path=$PATH
+export PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+case "$os-$arch" in
+  linux-x64 | linux-arm64 | darwin-x64 | darwin-arm64) ;;
+  *) fail "no pinned tools for $(uname -sm)" ;;
+esac
+
+[ "$(git rev-parse --is-shallow-repository)" != true ] || step 'git history' git fetch --unshallow
+[ ! -d .githooks ] || git config core.hooksPath .githooks
+if [ -n "${BUN_INSTALL:-}" ] && [ ! -w "$BUN_INSTALL" ] && [ -z "${BUN_INSTALL_CACHE_DIR:-}" ]; then
+  export BUN_INSTALL_CACHE_DIR="$HOME/.bun/install/cache"
+  remember "export BUN_INSTALL_CACHE_DIR=\"\$HOME/.bun/install/cache\""
 fi
+remember "export PATH=\"\$HOME/.bun/bin:\$HOME/.local/bin:\$PATH\""
+
+bun_version=
+[ ! -f package.json ] || bun_version=$(sed -n 's/.*"packageManager": *"bun@\([^"+]*\).*/\1/p' package.json | sed -n 1p)
+if [ -n "$bun_version" ]; then
+  step "bun $bun_version" pinned_bun
+  engines_node
+fi
+step "gitleaks $gitleaks_version" pinned_gitleaks
+step "osv-scanner $osv_version" pinned_osv_scanner
+[ ! -f bun.lock ] || step 'bun install' bun install --frozen-lockfile
+
+if [ -f .agents/setup.local ]; then
+  builtin . .agents/setup.local
+fi
+
+if [ -n "$(git ls-files -- ':(glob)**/Package.swift' ':(glob)**/project.yml')" ]; then
+  if [ "$os" = linux ]; then
+    echo "setup: the app half needs a Mac; AGENTS.md says what runs here"
+  else
+    need swift
+    need jq
+  fi
+fi
+[ "$os" = linux ] || [ "${machine_path#*"$HOME/.local/bin"}" != "$machine_path" ] ||
+  echo "setup: put ~/.bun/bin and ~/.local/bin first on PATH in this Mac's shell profile"
+echo "setup: ready"

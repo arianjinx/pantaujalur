@@ -40,7 +40,12 @@ if [ "${1:-}" = --loaded ]; then
 fi
 
 [ $# -gt 0 ] || { echo "usage: scripts/with-env <command> [args]" >&2; exit 2; }
-if [ "${AMP_ORB:-}" != 1 ]; then
+from=login
+if [ "${AMP_ORB:-}" = 1 ]; then
+  from=amp
+elif [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+  from=github login=${INFISICAL_MACHINE_IDENTITY_ID:?with-env: the workflow names no INFISICAL_MACHINE_IDENTITY_ID}
+else
   id=${INFISICAL_UNIVERSAL_AUTH_CLIENT_ID:-} secret=${INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET:-}
   if [ -z "$id$secret" ] && [ -f "$machine_login" ]; then
     id=$(sed -n 's/^INFISICAL_UNIVERSAL_AUTH_CLIENT_ID=//p' "$machine_login")
@@ -61,8 +66,12 @@ cli="$HOME/.local/bin/infisical"
 
 while IFS= read -r name; do unset "$name"; done < <(needed)
 
-if [ "${AMP_ORB:-}" = 1 ]; then
-  INFISICAL_JWT=$(amp orb id-token --audience infisical)
+if [ "$from" != login ]; then
+  if [ "$from" = amp ]; then
+    INFISICAL_JWT=$(amp orb id-token --audience infisical)
+  else
+    INFISICAL_JWT=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=infisical" | jq -er .value)
+  fi
   export INFISICAL_JWT
   INFISICAL_TOKEN=$("$cli" login --method=oidc-auth --machine-identity-id="$login" --plain --silent)
   unset INFISICAL_JWT

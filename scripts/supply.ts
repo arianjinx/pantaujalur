@@ -269,9 +269,25 @@ function lockfiles() {
     .filter((file) => OSV_LOCKFILES.has(file.split("/").at(-1) ?? ""));
 }
 
+function changedLockfiles(): string[] {
+  const every =
+    process.env.ADVISORIES === "all" || !process.argv.includes("--advisories");
+  const landed = every
+    ? ""
+    : Bun.spawnSync(["git", "merge-base", "HEAD", "refs/remotes/origin/main"])
+        .stdout.toString()
+        .trim();
+  return lockfiles().filter((file) => {
+    if (!landed) return true;
+    const toml = join(file, "..", "osv-scanner.toml");
+    const diff = ["git", "--literal-pathspecs", "diff", "--quiet", landed];
+    return Bun.spawnSync([...diff, "--", file, toml]).exitCode !== 0;
+  });
+}
+
 function advisories(): Check {
   const name = "no locked package has a known advisory in OSV";
-  const locks = lockfiles();
+  const locks = changedLockfiles();
   if (!locks.length) return { name, failures: [] };
   const setupHint = "Install it with bash .agents/setup; it needs api.osv.dev";
   let run;

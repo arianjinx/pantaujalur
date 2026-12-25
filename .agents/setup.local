@@ -1,0 +1,9 @@
+has_chrome() {
+  command -v google-chrome >/dev/null || [ -x "${CHROME_EXECUTABLE:-}" ] || [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]
+}
+
+cloud_agent() { [ "${AMP_ORB:-}" = 1 ] || [ -n "${ANTIGRAVITY_APP_DATA_DIR:-}${JULES_SESSION_ID:-}" ]; }
+
+if ! has_chrome && [ "$os-$arch" = linux-x64 ] && cloud_agent && as_root true 2>/dev/null; then
+  step 'Google Chrome for Playwright and Lighthouse' bun run --cwd scripts playwright install chrome
+fi
