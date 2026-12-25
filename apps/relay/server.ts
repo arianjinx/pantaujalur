@@ -1,28 +1,42 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
 const CITY_ORIGIN = "https://cctv.malangkota.go.id";
-const STREAM_PREFIX = "/cctv-stream/streams/";
+const STREAM_GATEWAY =
+  /^\/(?:ant-media|teman|turan|arda)\/[A-Za-z0-9_-]{1,40}\/streams\/(.+)$/;
+const SHORT_STREAM = /^\/s\/(\d{1,40})\/(.+)$/;
 
 export const STREAM_FILE = /^\d{1,40}(?:_[0-9p]{1,20})?\.(?:m3u8|ts)$/;
 const FORWARDED_HEADERS = [
   "Cookie",
   "User-Agent",
   "Referer",
+  "Origin",
+  "Accept",
   "Content-Type",
   "Range",
 ];
 
-const RETURNED_HEADERS = ["Content-Type", "Last-Modified", "Content-Range"];
+const RETURNED_HEADERS = [
+  "Content-Type",
+  "Last-Modified",
+  "Content-Range",
+  "X-SG-Renew",
+];
 const UPSTREAM_TIMEOUT_MS = 15_000;
 
 function isAllowed(method: string, path: string): boolean {
-  if (path === "/sebaran-cctv") return method === "GET";
-  if (path === "/api/v2/get-cameras") return method === "POST";
-  return (
-    method === "GET" &&
-    path.startsWith(STREAM_PREFIX) &&
-    STREAM_FILE.test(path.slice(STREAM_PREFIX.length))
-  );
+  if (path === "/") return method === "GET";
+  if (path === "/api/stream/session" || path === "/api/stream/token")
+    return method === "POST";
+  if (method !== "GET") return false;
+  const gateway = STREAM_GATEWAY.exec(path);
+  if (gateway) return STREAM_FILE.test(gateway[1] ?? "");
+  const short = SHORT_STREAM.exec(path);
+  if (short) {
+    const file = short[2] ?? "";
+    return file === "index.m3u8" || STREAM_FILE.test(file);
+  }
+  return false;
 }
 
 const digest = (value: string) => createHash("sha256").update(value).digest();

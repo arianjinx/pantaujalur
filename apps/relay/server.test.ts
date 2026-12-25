@@ -15,8 +15,9 @@ const upstreamFetch = mock(
         ["Content-Type", "text/html"],
         ["Server", "nginx"],
         ["Last-Modified", "Wed, 18 Nov 2026 08:28:08 GMT"],
-        ["Set-Cookie", "ci_session=c1; Path=/"],
-        ["Set-Cookie", "NANCY_TOKEN_W=t1; Path=/"],
+        ["Set-Cookie", "__Host-psid=s1; Path=/; HttpOnly; Secure"],
+        ["Set-Cookie", "__Secure-sg=t1; Path=/; HttpOnly; Secure"],
+        ["X-SG-Renew", "1"],
       ],
     });
   },
@@ -46,38 +47,48 @@ describe("relay", () => {
   });
 
   test("refuses a request with a missing or wrong secret", async () => {
-    const missing = await relay(new Request("http://relay:8080/sebaran-cctv"));
-    const wrong = await send("/sebaran-cctv", {}, "x".repeat(64));
+    const missing = await relay(new Request("http://relay:8080/"));
+    const wrong = await send("/", {}, "x".repeat(64));
     expect([missing.status, wrong.status]).toEqual([401, 401]);
     expect(upstreamRequests).toHaveLength(0);
   });
 
   test.each([
-    ["GET", "/"],
-    ["POST", "/sebaran-cctv"],
-    ["GET", "/api/v2/get-cameras"],
-    ["GET", "/cctv-stream/streams/index.html"],
-    ["GET", "/cctv-stream/streams/12/34.ts"],
-    ["GET", "/cctv-stream/streams/../../etc/passwd"],
+    ["POST", "/"],
+    ["GET", "/sebaran-cctv"],
+    ["POST", "/api/v2/get-cameras"],
+    ["GET", "/api/stream/session"],
+    ["GET", "/api/stream/token"],
+    ["GET", "/cctv-stream/streams/1234.m3u8"],
+    ["GET", "/teman/WebRTCApp/streams/index.html"],
+    ["GET", "/teman/WebRTCApp/streams/12/34.ts"],
+    ["GET", "/teman/WebRTCApp/streams/../../etc/passwd"],
+    ["GET", "/other/WebRTCApp/streams/1234.m3u8"],
+    ["GET", "/s/abc/index.m3u8"],
+    ["GET", "/s/1234/evil.html"],
   ])("answers 404 for %s %s", async (method, path) => {
     const response = await send(path, { method });
     expect(response.status).toBe(404);
     expect(upstreamRequests).toHaveLength(0);
   });
 
-  test("forwards only the session headers and returns the status, type, date and every cookie", async () => {
-    const response = await send("/sebaran-cctv?x=1", {
+  test("forwards only the session headers and returns the status, type, date, renew flag and every cookie", async () => {
+    const response = await send("/?x=1", {
       headers: {
-        "User-Agent": "Chrome/130",
-        Referer: "https://cctv.malangkota.go.id/sebaran-cctv",
+        "User-Agent": "Mozilla/5.0",
+        Referer: "https://cctv.malangkota.go.id/",
+        Origin: "https://cctv.malangkota.go.id",
+        Accept: "text/html",
         Cookie: "a=b",
         Authorization: "Bearer leak",
       },
     });
     const [forwarded] = upstreamRequests;
-    expect(forwarded?.url).toBe("https://cctv.malangkota.go.id/sebaran-cctv");
+    expect(forwarded?.url).toBe("https://cctv.malangkota.go.id/");
     expect([...(forwarded?.headers.keys() ?? [])].sort()).toEqual([
+      "accept",
       "cookie",
+      "origin",
       "referer",
       "user-agent",
     ]);
@@ -86,34 +97,49 @@ describe("relay", () => {
     expect(response.headers.get("Last-Modified")).toBe(
       "Wed, 18 Nov 2026 08:28:08 GMT",
     );
+    expect(response.headers.get("X-SG-Renew")).toBe("1");
     expect(response.headers.getSetCookie()).toEqual([
-      "ci_session=c1; Path=/",
-      "NANCY_TOKEN_W=t1; Path=/",
+      "__Host-psid=s1; Path=/; HttpOnly; Secure",
+      "__Secure-sg=t1; Path=/; HttpOnly; Secure",
     ]);
     expect(response.headers.get("Server")).toBeNull();
     expect(await response.text()).toBe("upstream body");
   });
 
-  test("forwards the camera list form with its content type", async () => {
-    const form = new FormData();
-    form.set("m_kecamatan_id", "99");
-    const body = new Request("http://x", { method: "POST", body: form });
-    await send("/api/v2/get-cameras", {
+  test("forwards the session and stream token JSON bodies with their content type", async () => {
+    await send("/api/stream/session", {
       method: "POST",
-      headers: { "Content-Type": body.headers.get("Content-Type") ?? "" },
-      body: await body.arrayBuffer(),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tz: "Asia/Jakarta" }),
     });
-    const [forwarded] = upstreamRequests;
-    expect(forwarded?.method).toBe("POST");
-    expect((await forwarded?.formData())?.get("m_kecamatan_id")).toBe("99");
+    await send("/api/stream/token", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: "__Host-psid=s1",
+      },
+      body: JSON.stringify({ stream_id: "1234" }),
+    });
+    expect(upstreamRequests.map((r) => `${r.method} ${r.url}`)).toEqual([
+      "POST https://cctv.malangkota.go.id/api/stream/session",
+      "POST https://cctv.malangkota.go.id/api/stream/token",
+    ]);
+    expect(await upstreamRequests[0]?.json()).toEqual({ tz: "Asia/Jakarta" });
+    expect(await upstreamRequests[1]?.json()).toEqual({ stream_id: "1234" });
   });
 
-  test("forwards a playlist and a segment", async () => {
-    await send("/cctv-stream/streams/1234.m3u8");
-    await send("/cctv-stream/streams/1234_0p0870.ts");
+  test("forwards gateway and short-path playlists and segments", async () => {
+    await send("/teman/WebRTCApp/streams/1234.m3u8");
+    await send("/teman/WebRTCApp/streams/1234_0p0870.ts");
+    await send("/ant-media/LiveApp/streams/1234.m3u8");
+    await send("/s/1234/index.m3u8");
+    await send("/s/1234/1234_0p0870.ts");
     expect(upstreamRequests.map((r) => r.url)).toEqual([
-      "https://cctv.malangkota.go.id/cctv-stream/streams/1234.m3u8",
-      "https://cctv.malangkota.go.id/cctv-stream/streams/1234_0p0870.ts",
+      "https://cctv.malangkota.go.id/teman/WebRTCApp/streams/1234.m3u8",
+      "https://cctv.malangkota.go.id/teman/WebRTCApp/streams/1234_0p0870.ts",
+      "https://cctv.malangkota.go.id/ant-media/LiveApp/streams/1234.m3u8",
+      "https://cctv.malangkota.go.id/s/1234/index.m3u8",
+      "https://cctv.malangkota.go.id/s/1234/1234_0p0870.ts",
     ]);
   });
 
@@ -130,7 +156,7 @@ describe("relay", () => {
         });
       },
     ) as unknown as typeof fetch;
-    const response = await send("/cctv-stream/streams/1234_0p0870.ts", {
+    const response = await send("/teman/WebRTCApp/streams/1234_0p0870.ts", {
       headers: { Range: "bytes=0-65535" },
     });
     globalThis.fetch = upstreamFetch;
