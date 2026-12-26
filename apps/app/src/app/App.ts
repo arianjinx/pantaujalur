@@ -133,7 +133,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedStopRecording: { cameraId: Schema.String },
   ClickedStopAllRecordings: {},
   ClickedDismissRecordingNotice: {},
-  ClickedOpenRecordings: { clipId: Schema.NullOr(Schema.String) },
+  ClickedOpenRecordings: {},
   RequestedCloseRecordingStudio: {},
 });
 type AppMessage = typeof AppMessage.Type;
@@ -154,7 +154,6 @@ export const AppModel = Schema.Struct({
   fixture: Schema.NullOr(Schema.String),
   recordings: RecordingState,
   recordingsOpen: Schema.Boolean,
-  focusedClipId: Schema.NullOr(Schema.String),
 });
 type AppModel = typeof AppModel.Type;
 
@@ -645,7 +644,7 @@ function RecordingsPanel(h: H, recordings: RecordingState) {
         .class(
           "inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100",
         )
-        .on("click", Msg.ClickedOpenRecordings({ clipId: null }))
+        .on("click", Msg.ClickedOpenRecordings())
         .children(
           FilmIcon(h, "size-4"),
           `Recordings (${recordings.clips.length})`,
@@ -811,7 +810,6 @@ export const AppNoDeps = AppDef.make({
       fixture: fixture?.id ?? null,
       recordings: EMPTY_RECORDING_STATE,
       recordingsOpen: fixture?.openRecordings ?? false,
-      focusedClipId: null,
     }).run(...locating(locate), ...(shared ? [ForgetSharedLink.make({})] : []));
   },
   update: ($, message) => {
@@ -926,10 +924,8 @@ export const AppNoDeps = AppDef.make({
         $.run(StopAllRecordings.make({}).pipe(Command.asNoop)),
       ClickedDismissRecordingNotice: () =>
         $.run(DismissRecordingNotice.make({}).pipe(Command.asNoop)),
-      ClickedOpenRecordings: ({ clipId }) =>
-        $.evolve({ recordingsOpen: true, focusedClipId: clipId }),
-      RequestedCloseRecordingStudio: () =>
-        $.evolve({ recordingsOpen: false, focusedClipId: null }),
+      ClickedOpenRecordings: () => $.evolve({ recordingsOpen: true }),
+      RequestedCloseRecordingStudio: () => $.evolve({ recordingsOpen: false }),
     });
   },
   subscriptions: ({ model, queries }) => {
@@ -1178,8 +1174,7 @@ export const AppNoDeps = AppDef.make({
                 Msg.RequestedLiveCameraWall({ camera }),
               RequestedToggleRecord: ({ camera }) =>
                 Msg.ClickedToggleRecordCamera({ camera }),
-              RequestedOpenRecordings: () =>
-                Msg.ClickedOpenRecordings({ clipId: null }),
+              RequestedOpenRecordings: () => Msg.ClickedOpenRecordings(),
               RequestedClose: () => Msg.RequestedCloseCameraWall(),
             },
             fallback: () => h.span.attr("hidden", ""),
@@ -1205,7 +1200,6 @@ export const AppNoDeps = AppDef.make({
           RecordingStudio(h, {
             props: {
               recordings: model.recordings,
-              initialClipId: model.focusedClipId,
             },
             onEmit: {
               RequestedClose: () => Msg.RequestedCloseRecordingStudio(),

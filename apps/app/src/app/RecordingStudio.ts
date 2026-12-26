@@ -346,7 +346,6 @@ const DragTrimTrack = Mount.makeStream(
 
 export const RecordingStudioProps = Schema.Struct({
   recordings: RecordingState,
-  initialClipId: Schema.NullOr(Schema.String),
 });
 type RecordingStudioProps = typeof RecordingStudioProps.Type;
 
@@ -1052,10 +1051,7 @@ const RecordingStudioNoDeps = Html.component({
   events: RecordingStudioEvents,
 }).make({
   init: ({ props }) => {
-    const first = resolveSelectedClip(
-      props.recordings.clips,
-      props.initialClipId,
-    );
+    const first = resolveSelectedClip(props.recordings.clips, null);
     return {
       selectedId: first?.id ?? null,
       editKey: first ? clipRevisionKey(first) : null,
