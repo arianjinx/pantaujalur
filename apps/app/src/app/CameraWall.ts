@@ -5,6 +5,7 @@ import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { capturePriority, isStale } from "../components/snapshotQueue";
 import { Camera, CameraOnRoute, Place, Route } from "../domain/types";
+import { shortLabel } from "../places/places-store";
 import { ActiveRecording, formatClipTime } from "../recording/hls-recording";
 import { formatKm, kmNumber } from "./format";
 import { FilmIcon, PlayIcon, RecordIcon, StopIcon } from "./icons";
@@ -303,10 +304,6 @@ function pageIndicator(first: WallEntry, last: WallEntry, total: number) {
       : `Cameras ${first.order}–${last.order}`;
   const [fromKm, toKm] = [kmNumber(first.alongM), kmNumber(last.alongM)];
   return `${cameras} of ${total} · km ${fromKm === toKm ? fromKm : `${fromKm}–${toKm}`}`;
-}
-
-function shortLabel(place: Place) {
-  return place.label.split(",")[0] ?? place.label;
 }
 
 const WALL_KEYS = new Set(["Escape", "ArrowLeft", "ArrowRight", "Home", "End"]);
@@ -710,7 +707,9 @@ export const CameraWallNoDeps = CameraWallDef.make({
               h.p
                 .class("truncate text-sm font-semibold")
                 .attr("title", `${origin.label} → ${destination.label}`)
-                .children(`${shortLabel(origin)} → ${shortLabel(destination)}`),
+                .children(
+                  `${shortLabel(origin.label)} → ${shortLabel(destination.label)}`,
+                ),
               h.p
                 .class("text-xs text-slate-400")
                 .children(

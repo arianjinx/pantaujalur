@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 
-import { API, NoRoute, Unavailable } from "../api/contract";
+import { NoRoute, Unavailable } from "../api/contract";
 
 const ApiFailure = Schema.Union([Unavailable, NoRoute]);
 const decodeFailure = Schema.decodeUnknownOption(ApiFailure);
@@ -57,5 +57,3 @@ export const retrying =
       }
       return yield* once;
     });
-
-export { API };
