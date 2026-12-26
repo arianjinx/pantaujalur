@@ -1,3 +1,4 @@
+import { concat, hex, nalUnits } from "../components/keyframe";
 import type { RecordedSegment } from "./hls-recording";
 
 const TS_PACKET_SIZE = 188;
@@ -304,36 +305,6 @@ function unwrapDelta33(current: number, reference: number): number {
   return delta;
 }
 
-function concatBytes(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
-  let total = 0;
-  for (const part of parts) total += part.byteLength;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.byteLength;
-  }
-  return out;
-}
-
-function splitAnnexBNals(payload: Uint8Array): Uint8Array[] {
-  const starts: number[] = [];
-  for (let i = 0; i + 3 < payload.length; i++) {
-    if (payload[i] === 0 && payload[i + 1] === 0 && payload[i + 2] === 1) {
-      starts.push(i + 3);
-      i += 2;
-    }
-  }
-  const nals: Uint8Array[] = [];
-  for (let i = 0; i < starts.length; i++) {
-    const start = starts[i];
-    let end = i + 1 < starts.length ? starts[i + 1] - 3 : payload.length;
-    while (end > start && payload[end - 1] === 0) end--;
-    if (end > start) nals.push(payload.subarray(start, end));
-  }
-  return nals;
-}
-
 function buildAvccPayload(nals: readonly Uint8Array[]): Uint8Array {
   let total = 0;
   for (const nal of nals) total += 4 + nal.byteLength;
@@ -508,10 +479,10 @@ function demuxSegment(bytes: Uint8Array): DemuxedSegment {
       videoPes = null;
       return;
     }
-    const payload = concatBytes(videoPes.chunks);
+    const payload = concat(videoPes.chunks);
     const { pts, dts } = videoPes;
     videoPes = null;
-    const nals = splitAnnexBNals(payload);
+    const nals = nalUnits(payload);
     const kept: Uint8Array[] = [];
     let isKey = false;
     for (const nal of nals) {
@@ -543,7 +514,7 @@ function demuxSegment(bytes: Uint8Array): DemuxedSegment {
       audioPes = null;
       return;
     }
-    const payload = concatBytes(audioPes.chunks);
+    const payload = concat(audioPes.chunks);
     const { pts } = audioPes;
     audioPes = null;
     parseAdtsFrames(payload, pts, audio);
@@ -1251,10 +1222,6 @@ function buildMoov(
   return makeBox("moov", mvhd, videoTrak);
 }
 
-function hexByte(value: number): string {
-  return value.toString(16).padStart(2, "0");
-}
-
 export function remuxSegmentsToMp4(
   segments: readonly RecordedSegment[],
   trimStartS?: number,
@@ -1325,7 +1292,7 @@ export function remuxSegmentsToMp4(
     cursor += sample.data.byteLength;
   }
 
-  const codec = `avc1.${hexByte(spsInfo.profileIdc)}${hexByte(spsInfo.profileCompat)}${hexByte(spsInfo.levelIdc)}`;
+  const codec = `avc1.${hex(spsInfo.profileIdc)}${hex(spsInfo.profileCompat)}${hex(spsInfo.levelIdc)}`;
 
   return {
     bytes,

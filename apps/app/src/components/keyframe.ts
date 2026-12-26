@@ -24,7 +24,7 @@ function nalStarts(unit: Uint8Array): number[] {
   return starts;
 }
 
-function nalUnits(unit: Uint8Array): Uint8Array[] {
+export function nalUnits(unit: Uint8Array): Uint8Array[] {
   const starts = nalStarts(unit);
   return starts.map((start, index) => {
     let end = index + 1 < starts.length ? starts[index + 1] - 3 : unit.length;
@@ -33,7 +33,7 @@ function nalUnits(unit: Uint8Array): Uint8Array[] {
   });
 }
 
-function hex(byte: number) {
+export function hex(byte: number) {
   return byte.toString(16).padStart(2, "0");
 }
 
@@ -50,7 +50,7 @@ function annexB(nals: Uint8Array[]): Uint8Array {
   return out;
 }
 
-function concat(parts: Uint8Array[]): Uint8Array {
+export function concat(parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let offset = 0;
   for (const part of parts) {
@@ -181,21 +181,4 @@ export function createKeyframeReader() {
       return found;
     },
   };
-}
-
-export async function readKeyframe(
-  body: ReadableStream<Uint8Array>,
-): Promise<Keyframe> {
-  const reader = createKeyframeReader();
-  const source = body.getReader();
-  try {
-    for (;;) {
-      const { done, value } = await source.read();
-      if (done) return reader.end();
-      const keyframe = reader.push(value);
-      if (keyframe) return keyframe;
-    }
-  } finally {
-    void source.cancel().catch(() => {});
-  }
 }
