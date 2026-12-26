@@ -4,7 +4,6 @@ import { Cameras, NoRoute, Route, Unavailable } from "../api/contract";
 import { createKeyframeReader } from "../components/keyframe";
 import { canDecodeKeyframes, keyframeJpeg } from "../components/keyframeImage";
 import { camerasAlongRoute } from "../domain/cameras-along-route";
-import type { Camera } from "../domain/types";
 import {
   EMPTY_PLACES,
   EXAMPLE_TRIP,
@@ -165,7 +164,6 @@ function posterOf(bytes: Uint8Array) {
     if (bytes.byteLength === 0 || !canDecodeKeyframes()) return undefined;
     const reader = createKeyframeReader();
     const keyframe = reader.push(bytes) ?? reader.end();
-    if (!keyframe) return undefined;
     const decoded = yield* Effect.tryPromise(() => keyframeJpeg(keyframe)).pipe(
       Effect.option,
     );
@@ -189,42 +187,13 @@ function makeFixtureSegments(
 function seededRecordingsLayer(): typeof RecordingLayer {
   return Layer.unwrap(
     Effect.gen(function* () {
-      const cameras = yield* recordedCameras.pipe(
-        Effect.catch(() => Effect.succeed([] as typeof Cameras.Type)),
-      );
-      const route = yield* recordedRoute.pipe(
-        Effect.catch(() => Effect.succeed(null)),
-      );
-      const onRoute = route
-        ? camerasAlongRoute(route, [...cameras], 100).map((c) => c.camera)
-        : [];
-      const pick = (index: number, fallback: Camera): Camera =>
-        onRoute[index] ?? cameras[index] ?? fallback;
-
-      const firstCamera = pick(0, {
-        id: "fixture-cam-1",
-        name: "Simpang Balapan",
-        streamId: "101",
-        address: "Jl. Ijen",
-        district: "KLOJEN",
-        position: { lat: -7.971, lng: 112.625 },
-      });
-      const secondCamera = pick(1, {
-        id: "fixture-cam-2",
-        name: "Bundaran Tugu",
-        streamId: "102",
-        address: "Jl. Tugu",
-        district: "KLOJEN",
-        position: { lat: -7.977, lng: 112.634 },
-      });
-      const thirdCamera = pick(2, {
-        id: "fixture-cam-3",
-        name: "Simpang Veteran",
-        streamId: "103",
-        address: "Jl. Veteran",
-        district: "LOWOKWARU",
-        position: { lat: -7.957, lng: 112.615 },
-      });
+      const cameras = yield* recordedCameras;
+      const route = yield* recordedRoute;
+      const [firstCamera, secondCamera, thirdCamera] = camerasAlongRoute(
+        route,
+        [...cameras],
+        100,
+      ).map((c) => c.camera);
 
       const bytes = yield* Effect.tryPromise(loadFixtureSegmentBytes).pipe(
         Effect.catch(() =>
