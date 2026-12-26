@@ -125,11 +125,6 @@ export const timedOutAs =
     );
   };
 
-export function cctvUnavailableResponse(error: unknown): Response {
-  if (!(error instanceof CctvUnavailable)) throw error;
-  return new Response(error.message, { status: 502 });
-}
-
 export function portalHeaders(): Record<string, string> {
   return {
     "User-Agent": BROWSER_USER_AGENT,

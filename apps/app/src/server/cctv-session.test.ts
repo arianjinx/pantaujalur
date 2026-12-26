@@ -16,7 +16,7 @@ import {
 import {
   cctvFetch,
   CctvTimeout,
-  cctvUnavailableResponse,
+  CctvUnavailable,
   forgetCctvSessions,
   GRANT_REJECTED,
   withStreamGrant,
@@ -369,14 +369,17 @@ describe("withStreamGrant", () => {
     ).rejects.toThrow("rejected a fresh stream token");
   });
 
-  test("answers 502 naming the firewall code when /api/stream/session refuses a new session", async () => {
+  test("fails naming the firewall code when /api/stream/session refuses a new session", async () => {
     sessionBlocked = true;
-    const response = await withStreamGrant(
+    const refused = await withStreamGrant(
       "101",
       async () => GRANT_REJECTED,
-    ).then(() => new Response("unexpected success"), cctvUnavailableResponse);
-    expect(response.status).toBe(502);
-    expect(await response.text()).toContain("HTTP 403 (IP_FORBIDDEN:");
+    ).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(CctvUnavailable);
+    expect(String(refused)).toContain("HTTP 403 (IP_FORBIDDEN:");
   });
 });
 
